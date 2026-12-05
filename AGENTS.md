@@ -18,6 +18,10 @@ John's GitHub profile README. `README.md` is the whole page: HTML plus remote im
 
 ## Commands
 
+Run reviewed `scripts/setup-agent-environment.sh` first, then the `export PATH=…`
+line it prints in each new shell: it puts the [pinned tools](docs/development.md#pinned-tools)
+first on PATH. Only setup runs mise; never call mise or put its shims on PATH.
+
 ```bash
 npm ci                              # gate tooling (markdownlint; pinned Actions binaries)
 npm run gate                        # full local gate, including an empty index

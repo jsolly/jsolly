@@ -1,6 +1,7 @@
 """Exercise outgoing Git objects and Cursor snapshots, including bypassed commits."""
 import hashlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
@@ -32,6 +33,24 @@ def isolated_git_environment(monkeypatch):
         monkeypatch.setenv(key, value)
 
 
+def pinned_dir(tool):
+    """The install directory setup's pinned-tools record names for this checkout's `tool`."""
+    result = subprocess.run(
+        ['bash', '-c', 'source gate/gate-lib.sh && ROOT="$PWD" gate_use_pinned_tools "$1" && type -P "$1"', 'pinned', tool],
+        cwd=ROOT, text=True, capture_output=True)
+    assert result.returncode == 0, 'No pinned ' + tool + '; run repository setup: ' + result.stderr
+    return str(Path(result.stdout.strip()).parent)
+
+
+def record_pinned_tools(root, *dirs):
+    """Write setup's pinned-tools record for the fixture checkout's .mise.toml and mise.lock."""
+    digest = hashlib.sha256((root / '.mise.toml').read_bytes() + (root / 'mise.lock').read_bytes()).hexdigest()
+    record = root / '.git' / 'pinned-tools' / digest
+    record.parent.mkdir(exist_ok=True)
+    record.write_text(''.join(d + '\n' for d in dirs))
+    record.chmod(0o600)
+
+
 def git(root, *args):
     root = root.resolve()
     if args[0] != 'init':
@@ -50,11 +69,13 @@ def repo(tmp_path):
     root = tmp_path / 'repo'
     root.mkdir()
     manifest = json.loads((ROOT / 'config/agents/repository.json').read_text())
-    for name in [*manifest['files'], 'config/agents/repository.json']:
+    for name in [*manifest['files'], 'config/agents/repository.json', '.mise.toml', 'mise.lock']:
         target = root / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, target)
     git(root, 'init', '-q', '-b', 'main')
+    # The hooks and the Cursor scan take gitleaks from setup's record, as in any clone.
+    record_pinned_tools(root, pinned_dir('gitleaks'))
     git(root, 'remote', 'add', 'origin', 'https://github.com/' + manifest['repo'] + '.git')
     (root / 'safe.txt').write_text('safe baseline\n')
     git(root, 'add', '.')
@@ -234,6 +255,7 @@ def test_branch_gitleaks_policies_cannot_suppress_push_or_cursor(repo, tmp_path)
 
 def test_ci_never_probes_or_skips(repo, monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['security-scan.py', 'ci', '--root', str(repo)])
+    monkeypatch.setattr(scan, 'use_pinned_tools', lambda root, *tools: None)
     calls = []
     monkeypatch.setattr(scan, 'structural', lambda root: calls.append('workflow'))
     monkeypatch.setattr(scan, 'source', lambda root: calls.append('source'))
@@ -245,6 +267,7 @@ def test_ci_never_probes_or_skips(repo, monkeypatch):
 def test_ci_attempts_dependency_scan_after_source_failure(repo, monkeypatch):
     calls = []
     monkeypatch.setattr(sys, 'argv', ['security-scan.py', 'ci', '--root', str(repo)])
+    monkeypatch.setattr(scan, 'use_pinned_tools', lambda root, *tools: None)
     monkeypatch.setattr(scan, 'structural', lambda root: calls.append('workflow'))
 
     def failed_source(root):
@@ -323,6 +346,71 @@ def test_native_push_rejects_stale_worktree_snapshot_before_sourcing(repo, tmp_p
     assert result.returncode != 0
     assert not marker.exists()
     assert 'snapshot or worktree hooksPath is stale' in result.stderr
+
+
+def test_pre_push_takes_gitleaks_only_from_the_pinned_tools_record(repo, tmp_path):
+    baseline = git(repo, 'rev-parse', 'HEAD')
+    head = commit_secret(repo)
+    # Changed pins have no record yet: the hook refuses before any scan, even with a gitleaks on PATH.
+    with (repo / 'mise.lock').open('a') as lock:
+        lock.write('# changed pins\n')
+    result = prepush(repo, tmp_path, f'refs/heads/main {head} refs/heads/main {baseline}\n')
+    assert result.returncode != 0
+    assert 'no record for the current .mise.toml and mise.lock' in result.stderr
+    assert 'leaks found' not in result.stderr
+
+
+@pytest.mark.parametrize('phase, tools', [
+    ('cursor', ('gitleaks',)), ('commit', ('uv',)), ('ci', ('uv', 'osv-scanner'))])
+def test_each_phase_puts_its_pinned_tools_on_path_before_any_scan(repo, monkeypatch, phase, tools):
+    # Removing a phase's use_pinned_tools call fails here: each phase must require exactly its
+    # pinned tools from setup's record before it runs a scanner.
+    calls = []
+    monkeypatch.setattr(scan, 'use_pinned_tools', lambda root, *names: calls.append((root, names)))
+    for name in ('cursor', 'structural', 'source', 'dependency_scan'):
+        monkeypatch.setattr(scan, name, lambda *args, name=name: calls.append(name))
+    monkeypatch.setattr(sys, 'stdin', io.StringIO('{"command": "git status"}'))
+    monkeypatch.setattr(sys, 'argv', ['security-scan.py', phase, '--root', str(repo)])
+    assert scan.main() == 0
+    assert calls[0] == (repo, tools)
+    assert len(calls) > 1 and all(isinstance(call, str) for call in calls[1:])
+
+
+def test_a_refused_pinned_tool_stops_the_phase_before_any_scan(repo, monkeypatch):
+    def refused(root, *tools):
+        raise ValueError('Pinned uv unavailable')
+
+    monkeypatch.setattr(scan, 'use_pinned_tools', refused)
+    ran = []
+    monkeypatch.setattr(scan, 'structural', lambda root: ran.append('structural'))
+    monkeypatch.setattr(sys, 'argv', ['security-scan.py', 'commit', '--root', str(repo)])
+    assert scan.main() == 1
+    assert ran == []
+
+
+def test_pinned_tools_come_only_from_the_record_never_from_mise(tmp_path, monkeypatch):
+    # The real library refuses a checkout with no pinned-tools record, and a mise that would
+    # answer is never asked.
+    root = tmp_path / 'checkout'
+    root.mkdir()
+    git(root, 'init', '-q', '-b', 'main')
+    tools = tmp_path / 'tools'
+    tools.mkdir()
+    asked = tmp_path / 'mise-asked'
+    (tools / 'mise').write_text(f'#!/bin/sh\ntouch {asked}\nexit 0\n')
+    (tools / 'mise').chmod(0o755)
+    (root / '.mise.toml').write_text('[tools]\nuv = "0.12.22"\n')
+    (root / 'mise.lock').write_text('[[tools.uv]]\nversion = "0.12.22"\n')
+    path = str(tools) + os.pathsep + os.defpath
+    monkeypatch.setenv('PATH', path)
+    with pytest.raises(ValueError, match='Pinned uv unavailable'):
+        scan.use_pinned_tools(root, 'uv')
+    assert os.environ['PATH'] == path
+    monkeypatch.setattr(scan.shutil, 'which', lambda name: None)
+    with pytest.raises(ValueError, match='call use_pinned_tools'):
+        scan.binary('uvx')
+    assert not asked.exists()
+    assert scan.LIBRARY == ROOT / 'gate/gate-lib.sh'
 
 
 def test_mise_lock_records_no_slsa_provenance_for_osv_scanner():
