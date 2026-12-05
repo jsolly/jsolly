@@ -1,3 +1,8 @@
+# Repo-scoped pins for Node and the system CLIs the gate runs. This repository owns these pins, and
+# they are its only tool pins. mise runs only in scripts/setup-agent-environment.sh
+# (`mise install --locked`); everything else runs the recorded install directories
+# (gate_use_pinned_tools in gate/gate-lib.sh).
+#
 # mise.lock pins each tool's download URL and checksum per platform so installs
 # need no GitHub API lookup. To bump a pin, edit it here, run `mise lock`, and
 # commit both files. After `mise lock` and before committing, delete the

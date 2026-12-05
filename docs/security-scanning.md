@@ -49,7 +49,9 @@ variables. Native Cursor execution needs separate verification in Cursor.
 
 After review and merge, run the existing
 `bash scripts/setup-agent-environment.sh` on reviewed main. Setup installs both
-Git hooks and mise-pinned gitleaks, uv and OSV. Python scanner versions are pinned
+Git hooks and the `mise.lock` gitleaks, uv and OSV, and records their install
+directories; the hooks and `gate/security-scan.py` run them from that record
+([pinned tools](development.md#pinned-tools)), never through mise. Python scanner versions are pinned
 in the trusted runner and resolved through uvx when invoked. Network access is
 needed for initial tool resolution, Semgrep rules and OSV advisory queries.
 Unavailable tools fail the relevant check. Semgrep and OSV service failures fail CI.
@@ -82,7 +84,7 @@ The initial scan found two Semgrep audit matches and five advisories across
 three development dependencies. The shipping candidate fixes those findings
 without suppressions or accepted vulnerabilities.
 
-The npm policy sets `min-release-age=7`. `.mise.toml` and `.nvmrc` pin Node
+The npm policy sets `min-release-age=7`. `.mise.toml` pins Node
 26.13.0, which includes npm 11.20.0 and supports that policy. Lockfile installs
 remain reproducible; the age policy applies when resolving new package versions.
 
