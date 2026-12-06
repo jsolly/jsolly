@@ -43,8 +43,14 @@ install_public_mise() (
 # mise runs only here, at install time. Every mise call that loads a config writes
 # $MISE_STATE_DIR/tracked-configs, so hooks, gates and scripts never call it: they run each tool from
 # the install directory recorded below (gate_use_pinned_tools in gate/gate-lib.sh).
+# A tool's name and version come from .mise.toml and mise.lock, which a pull request can change, so
+# every line setup prints names them escaped: TOML strings can hold C1 controls such as U+009B (CSI).
+pin_label() { # <tool> <version>
+  printf '%q@%q' "$1" "$2"
+}
+
 record_pinned_tools() (
-  local platform tool version paths dir found installs own fix dir_fix
+  local platform tool version label paths dir found installs own fix dir_fix
   local -a tools listed recorded=() dirs=()
   local -A seen=()
   case "$(uname -s) $(uname -m)" in
@@ -69,8 +75,9 @@ record_pinned_tools() (
   for tool in "${tools[@]}"; do
     # A tool with no lock entry fails here; one without this platform's build was not installed.
     version="$(gate__locked_version "$root" "$tool")"
+    label="$(pin_label "$tool" "$version")"
     if ! grep -qxF -e "[tools.$tool.\"platforms.$platform\"]" -e "[tools.\"$tool\".\"platforms.$platform\"]" mise.lock; then
-      echo "• $tool $version: mise.lock has no $platform build; not installed on this host"
+      printf '• %q %q: mise.lock has no %s build; not installed on this host\n' "$tool" "$version" "$platform"
       continue
     fi
     # A bare name resolves through .mise.toml and the lock (locked = true refuses an exact
@@ -89,7 +96,7 @@ record_pinned_tools() (
     fi
     for dir in "${listed[@]}"; do
       [[ "$dir" == "$own" || "$dir" == "$own"/* ]] && continue
-      printf -v fix "Fix: mise listed a directory outside %s's install directory %q; make MISE_DATA_DIR (or XDG_DATA_HOME) name the data directory mise installs into, then rerun bash scripts/setup-agent-environment.sh" "$tool" "$own"
+      printf -v fix "Fix: mise listed a directory outside %q's install directory %q; make MISE_DATA_DIR (or XDG_DATA_HOME) name the data directory mise installs into, then rerun bash scripts/setup-agent-environment.sh" "$tool" "$own"
       break
     done
     # gitleaks is also checked against gate-lib's release and binary hashes: when the pin has drifted from
@@ -108,17 +115,17 @@ record_pinned_tools() (
       else
         dir_fix="Fix: point MISE_DATA_DIR at a plain absolute directory that is not a shims directory, then rerun bash scripts/setup-agent-environment.sh"
       fi
-      gate__check_pinned_dir "$dir" "($tool@$version, as mise bin-paths printed it). $dir_fix" || exit 1
+      gate__check_pinned_dir "$dir" "($label, as mise bin-paths printed it). $dir_fix" || exit 1
       [[ ! -x "$dir/$tool" ]] || found="$dir/$tool"
       [[ -n "${seen[$dir]:-}" ]] || { seen[$dir]=1; dirs+=("$dir"); }
     done
     [[ -n "$found" ]] || {
-      printf '✗ no executable %s in the %s@%s install directories:' "$tool" "$tool" "$version" >&2
+      printf '✗ no executable %q in the %s install directories:' "$tool" "$label" >&2
       printf ' %q' "${listed[@]}" >&2
       printf '. %s\n' "$fix" >&2
       exit 1
     }
-    gate__require_locked_version "$root" "$tool" "$found" "(the $tool@$version install). $fix" || exit 1
+    gate__require_locked_version "$root" "$tool" "$found" "(the $label install). $fix" || exit 1
     recorded+=("$tool")
   done
   # An empty record would put nothing first on PATH while setup reported success.
