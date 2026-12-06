@@ -558,29 +558,33 @@ describe("pinned tools run without mise", () => {
   });
 
   it("refuses a record call without its root, hint, tool, -- or directory before recording anything", () => {
+    const CALL_FORMS = {
+      gate_write_pinned_tools_record: "Fix: call it as gate_write_pinned_tools_record <root> <dir>…",
+      gate_record_pinned_tools: "Fix: call it as gate_record_pinned_tools <root> <hint> <tool>… -- <dir>…",
+    } as const;
     const hint = "(fixture). Fix: x";
-    const cases: [string, string[]][] = [
+    const cases: [keyof typeof CALL_FORMS, string[]][] = [
       // The writer takes a root and directories only.
-      ['gate_write_pinned_tools_record "$@"', ["."]],
-      ['gate_write_pinned_tools_record "$@"', ["", "UV"]],
-      ['gate_record_pinned_tools "$@"', [".", "uv", "--", "UV", "NODE"]],
-      ['gate_record_pinned_tools "$@"', [".", "", "uv", "--", "UV"]],
-      ['gate_record_pinned_tools "$@"', [".", hint, "--", "UV", "NODE"]],
-      ['gate_record_pinned_tools "$@"', [".", hint, "uv", "node", "--"]],
-      ['gate_record_pinned_tools "$@"', [".", hint, "uv", "UV", "NODE"]],
+      ["gate_write_pinned_tools_record", ["."]],
+      ["gate_write_pinned_tools_record", ["", "UV"]],
+      ["gate_record_pinned_tools", [".", "uv", "--", "UV", "NODE"]],
+      ["gate_record_pinned_tools", [".", "", "uv", "--", "UV"]],
+      ["gate_record_pinned_tools", [".", hint, "--", "UV", "NODE"]],
+      ["gate_record_pinned_tools", [".", hint, "uv", "node", "--"]],
+      ["gate_record_pinned_tools", [".", hint, "uv", "UV", "NODE"]],
       // The old forms, without a hint: two tools, or a hint that is not "(context). Fix: …".
-      ['gate_record_pinned_tools "$@"', [".", "uv", "node", "--", "UV"]],
-      ['gate_record_pinned_tools "$@"', [".", "Fix: x", "uv", "--", "UV"]],
+      ["gate_record_pinned_tools", [".", "uv", "node", "--", "UV"]],
+      ["gate_record_pinned_tools", [".", "Fix: x", "uv", "--", "UV"]],
     ];
-    for (const [call, args] of cases) {
+    for (const [fn, args] of cases) {
       const f = fixture();
       rmSync(f.record);
       const named = args.map((a) => (a === "UV" ? f.uvDir : a === "NODE" ? f.nodeDir : a));
-      const r = run(f, ["-c", `source gate/gate-lib.sh && ${call}`, "fixture", ...named]);
-      const label = `${call} ${JSON.stringify(args)}`;
+      const r = run(f, ["-c", `source gate/gate-lib.sh && ${fn} "$@"`, "fixture", ...named]);
+      const label = `${fn} ${JSON.stringify(args)}`;
       assert.equal(r.status, 1, label);
-      // The called function refuses itself, naming its own call form.
-      assertIncludes(r.stderr, `Fix: call it as ${call.split(" ")[0]} <root> `, label);
+      // The called function refuses itself, naming its whole call form to the end of the line.
+      assertIncludes(r.stderr, `${CALL_FORMS[fn]}\n`, label);
       assert.deepEqual(readdirSync(join(f.repo, ".git/pinned-tools")), [], label);
     }
   });
