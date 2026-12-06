@@ -606,7 +606,7 @@ class PinnedToolsSetup(unittest.TestCase):
         self.assertIn(f"{_q(f['dirs']['uv'] / 'node')} reports node 20.0.0, but mise.lock pins node 26.13.0. {fix}", result.stderr)
         self.assertIn(f'removed the record the gate would refuse for the reason above. {fix}', result.stderr)
         self.assertNotIn('Fix: bash scripts/setup-agent-environment.sh', result.stderr)
-        self.assertFalse(f['record'].exists())
+        self.assert_no_record(f)
         self.assertFalse(f['env_file'].exists())
         self.assertNotIn('export PATH=', result.stdout)
 
@@ -738,8 +738,15 @@ class PinnedToolsSetup(unittest.TestCase):
                     self.assertNotIn('Fix: delete', result.stderr)
                 if refuse is linked_root:
                     self.assertTrue((f['tmp'] / 'external-uv' / 'bin' / 'uv').is_file())
-                self.assertFalse(f['record'].exists())
+                self.assert_no_record(f)
                 self.assertNotIn('export PATH=', result.stdout)
+
+    def assert_no_record(self, f):
+        """No record at all, in the checkout whose setup ran: a test that changes .mise.toml or mise.lock moves
+        the record's digest, and one runs setup in a copy of the checkout, so the fixture's own record path
+        alone cannot show that setup recorded nothing."""
+        pinned = Path(f['command'][-1]).parents[1] / '.git' / 'pinned-tools'
+        self.assertEqual(sorted(p.name for p in pinned.iterdir()) if pinned.exists() else [], [])
 
     def run_bytes(self, f, **env):
         """Run setup reading bytes, decoded without newline translation, so a raw carriage return stays
@@ -801,7 +808,7 @@ class PinnedToolsSetup(unittest.TestCase):
                 self.assertNotEqual(code, 0, stdout)
                 self.assertIn(expected, stderr)
                 self.assertNotIn('\u009b', stderr)
-                self.assertFalse(f['record'].exists())
+                self.assert_no_record(f)
 
     def test_setup_refusals_print_a_tool_name_escaped(self):
         # A tool's name comes from .mise.toml, so a control character in it prints escaped on each refusal
@@ -843,7 +850,7 @@ class PinnedToolsSetup(unittest.TestCase):
                 self.assertIn(expected, stderr)
                 self.assertNotIn('\x1b', stderr)
                 self.assertNotIn('\r', stderr)
-                self.assertFalse(f['record'].exists())
+                self.assert_no_record(f)
 
     def test_setup_names_gitleaks_pin_drift_before_a_reinstall(self):
         # A gitleaks that reports the pinned version but is not the pinned release's bytes: a reinstall
@@ -857,7 +864,7 @@ class PinnedToolsSetup(unittest.TestCase):
                       '.mise.toml and mise.lock agree with GATE_GITLEAKS_VERSION and its GATE_GITLEAKS_BIN_SHA256_* '
                       f"hashes in gate/gate-lib.sh; if they already agree, delete {_q(f['data'])}/installs/gitleaks/8.24.2, "
                       'then rerun bash scripts/setup-agent-environment.sh, which reinstalls it\n', result.stderr)
-        self.assertFalse(f['record'].exists())
+        self.assert_no_record(f)
         self.assertNotIn('export PATH=', result.stdout)
 
     def test_setup_refuses_shims_and_tilde_entries_before_anything_on_path_runs(self):
