@@ -85,10 +85,10 @@ const digestOf = (toml: string, lock: string): string =>
   createHash("sha256").update(`${toml}${lock}`).digest("hex");
 
 /** A checkout with .mise.toml, mise.lock and the setup record naming the fixture's install directories. */
-function fixture({ uvVersion = UV_VERSION, recordNode = true } = {}) {
+function fixture({ uvVersion = UV_VERSION, recordNode = true, repoName = "repo" } = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "no-runtime-mise-")));
   scratch.push(root);
-  const repo = join(root, "repo");
+  const repo = join(root, repoName);
   for (const file of [
     "gate/gate-lib.sh",
     "gate/run-pinned.sh",
@@ -188,6 +188,36 @@ function plantShims(dir: string): string {
 const assertIncludes = (text: string, part: string, label = part): void =>
   assert.ok(text.includes(part), `${label}\n--- got ---\n${text}`);
 
+/** The fixes CI's check-mise-installs.sh ends its refusals with. Setup never runs in CI. */
+const STEP = "(installed by this job's mise-action step)";
+const DIR_FIX = `${STEP}. Fix: give the job a MISE_DATA_DIR that is a plain absolute directory with no control, colon or other PATH-breaking character, then rerun this job`;
+const VERSION_FIX = `${STEP}. Fix: if .mise.toml or mise.lock moved this tool's pin, rerun this job; otherwise the installed release is not the locked one: find which earlier step replaced it`;
+const GITLEAKS_FIX = `${STEP}. Fix: keep gitleaks' pin in .mise.toml and mise.lock in step with GATE_GITLEAKS_VERSION and its GATE_GITLEAKS_BIN_SHA256_* hashes in gate/gate-lib.sh; if they already agree, treat this binary as untrusted and find which earlier step replaced it`;
+const RECORD_FIX =
+  "(recorded by this job's check). Fix: keep each tool only in its own install directory: no earlier step may add a command to another tool's install directory on mise-action's PATH";
+
+/**
+ * Runs CI's check-mise-installs.sh. No refusal of it may name repository setup, and only the
+ * missing-PATH-entry refusal may send the reader to the mise-action step's install_args: the workflow
+ * guard test already holds every step to them.
+ */
+function checkInstalls(
+  f: Fixture,
+  tools: string[],
+  path: string,
+  extra: Record<string, string> = {},
+) {
+  const r = run(f, ["scripts/check-mise-installs.sh", ...tools], path, {
+    MISE_DATA_DIR: f.root,
+    ...extra,
+  });
+  assert.equal(/setup/i.test(r.stderr), false, r.stderr);
+  for (const line of r.stderr.split("\n").filter((l) => l.includes("install_args"))) {
+    assert.ok(line.includes("no PATH entry inside"), line);
+  }
+  return r;
+}
+
 describe("pinned tools run without mise", () => {
   it("gate_use_pinned_tools and run-pinned.sh run the recorded tools and leave mise's state untouched", () => {
     const f = fixture();
@@ -261,7 +291,7 @@ describe("pinned tools run without mise", () => {
         assert.notEqual(r.status, 0, entry);
         assertIncludes(
           r.stderr,
-          `✗ PATH entry ${entry} starts with ~, which only Bash expands, so it cannot be checked for a shims directory.`,
+          `✗ PATH entry \\${entry} starts with ~, which only Bash expands, so it cannot be checked for a shims directory.`,
         );
         assertIncludes(r.stderr, "Fix: write each such PATH entry as an absolute path.");
       }
@@ -271,7 +301,7 @@ describe("pinned tools run without mise", () => {
     assert.notEqual(recorded.status, 0);
     assertIncludes(
       recorded.stderr,
-      "✗ pinned tools: install directory '~/bin' is not an existing absolute directory. Fix: bash scripts/setup-agent-environment.sh",
+      "✗ pinned tools: install directory \\~/bin is not an existing absolute directory. Fix: bash scripts/setup-agent-environment.sh",
     );
     assert.deepEqual(readdirSync(f.state), []);
   });
@@ -309,7 +339,7 @@ describe("pinned tools run without mise", () => {
       assert.notEqual(r.status, 0);
       assertIncludes(
         r.stderr,
-        `✗ pinned tools: install directory '${recorded}' is a shims directory, whose tools run the version manager. Fix: bash scripts/setup-agent-environment.sh`,
+        `✗ pinned tools: install directory ${recorded} is a shims directory, whose tools run the version manager. Fix: bash scripts/setup-agent-environment.sh`,
       );
       assert.deepEqual(readdirSync(f.state), []);
     }
@@ -438,6 +468,155 @@ describe("pinned tools run without mise", () => {
     assert.deepEqual(readdirSync(f.state), []);
   });
 
+  it("names a Fix: for each gate-lib refusal of a tool, its version, the gitleaks bytes or the record", () => {
+    const lib = (f: Fixture, script: string, ...args: string[]) =>
+      run(f, ["-c", `source gate/gate-lib.sh && ${script}`, "fixture", ...args]);
+    const cases: [string, (f: Fixture) => [ReturnType<typeof run>, string]][] = [
+      [
+        "unreadable version",
+        (f) => {
+          tool(join(f.uvDir, "uv"), "not a version");
+          return [useTools(f), "not\\ a\\ version. Fix: bash scripts/setup-agent-environment.sh"];
+        },
+      ],
+      [
+        "failed version run",
+        (f) => {
+          writeFileSync(join(f.uvDir, "uv"), "#!/usr/bin/env bash\nexit 3\n", { mode: 0o755 });
+          return [useTools(f), "--version failed. Fix: bash scripts/setup-agent-environment.sh"];
+        },
+      ],
+      [
+        "unknown tool",
+        (f) => [
+          lib(f, "gate__reported_version cargo /bin/true"),
+          "✗ pinned tools: no version check for cargo. Fix: add a pattern for cargo to gate__reported_version in gate/gate-lib.sh",
+        ],
+      ],
+      [
+        "gitleaks not on PATH",
+        (f) => [
+          lib(f, "gate_gitleaks_bin"),
+          "✗ gitleaks is not on PATH. Fix: call gate_use_pinned_tools gitleaks before gate_gitleaks_bin",
+        ],
+      ],
+      [
+        "gitleaks on an unsupported platform",
+        (f) => {
+          const uname = join(f.root, "uname");
+          writeFileSync(uname, '#!/bin/sh\ncase "$1" in -s) echo Plan9 ;; *) echo mips ;; esac\n', {
+            mode: 0o755,
+          });
+          return [
+            lib(
+              f,
+              'fake="$1"; gate__system_tool() { printf %s "$fake"; }; gate__verify_gitleaks_bin /bin/true',
+              uname,
+            ),
+            "✗ gitleaks binary verification is unsupported on Plan9/mips. Fix: run the gate on linux-x64, linux-arm64 or macos-arm64, the platforms GATE_GITLEAKS_BIN_SHA256_* and mise.lock cover",
+          ];
+        },
+      ],
+      [
+        "gitleaks without a valid binary checksum",
+        (f) => [
+          lib(
+            f,
+            "GATE_GITLEAKS_BIN_SHA256_DARWIN_ARM64=x GATE_GITLEAKS_BIN_SHA256_LINUX_X64=x GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64=x; gate__verify_gitleaks_bin /bin/true",
+          ),
+          // The hash comes from the official release, never from a binary that happens to be on this machine.
+          "Fix: set its GATE_GITLEAKS_BIN_SHA256_* in gate/gate-lib.sh to the SHA-256 of the gitleaks binary extracted from the checksum-verified official v8.24.2 release archive, never of a binary already on this machine",
+        ],
+      ],
+      [
+        "a root with a space, printed escaped",
+        (f) => {
+          const spaced = join(f.root, "a b");
+          mkdirSync(spaced);
+          return [
+            lib(f, 'gate_pinned_tools_record "$1"', spaced),
+            `✗ pinned tools: ${f.root}/a\\ b/.mise.toml is missing. Fix: git -C ${f.root}/a\\ b checkout -- .mise.toml`,
+          ];
+        },
+      ],
+      [
+        "a directory the record writer's caller did not check",
+        (f) => [
+          lib(f, 'gate_write_pinned_tools_record . "$1"', "relative/bin"),
+          "✗ pinned tools: install directory relative/bin is not an existing absolute directory. Fix: check each directory with gate__check_pinned_dir before recording it",
+        ],
+      ],
+    ];
+    for (const [label, refuse] of cases) {
+      const f = fixture();
+      const [r, fix] = refuse(f);
+      assert.notEqual(r.status, 0, label);
+      // Each Fix: in full, to the end of its line.
+      assertIncludes(r.stderr, `${fix}\n`, label);
+      assert.deepEqual(readdirSync(f.state), [], label);
+    }
+  });
+
+  it("refuses a record call without its root, hint, tool, -- or directory before recording anything", () => {
+    const hint = "(fixture). Fix: x";
+    const cases: [string, string[]][] = [
+      // The writer takes a root and directories only.
+      ['gate_write_pinned_tools_record "$@"', ["."]],
+      ['gate_write_pinned_tools_record "$@"', ["", "UV"]],
+      ['gate_record_pinned_tools "$@"', [".", "uv", "--", "UV", "NODE"]],
+      ['gate_record_pinned_tools "$@"', [".", "", "uv", "--", "UV"]],
+      ['gate_record_pinned_tools "$@"', [".", hint, "--", "UV", "NODE"]],
+      ['gate_record_pinned_tools "$@"', [".", hint, "uv", "node", "--"]],
+      ['gate_record_pinned_tools "$@"', [".", hint, "uv", "UV", "NODE"]],
+      // The old forms, without a hint: two tools, or a hint that is not "(context). Fix: …".
+      ['gate_record_pinned_tools "$@"', [".", "uv", "node", "--", "UV"]],
+      ['gate_record_pinned_tools "$@"', [".", "Fix: x", "uv", "--", "UV"]],
+    ];
+    for (const [call, args] of cases) {
+      const f = fixture();
+      rmSync(f.record);
+      const named = args.map((a) => (a === "UV" ? f.uvDir : a === "NODE" ? f.nodeDir : a));
+      const r = run(f, ["-c", `source gate/gate-lib.sh && ${call}`, "fixture", ...named]);
+      const label = `${call} ${JSON.stringify(args)}`;
+      assert.equal(r.status, 1, label);
+      // The called function refuses itself, naming its own call form.
+      assertIncludes(r.stderr, `Fix: call it as ${call.split(" ")[0]} <root> `, label);
+      assert.deepEqual(readdirSync(join(f.repo, ".git/pinned-tools")), [], label);
+    }
+  });
+
+  it("refuses a tool name where gate__use_pinned_tools takes its hint, so no tool skips its check", () => {
+    const f = fixture({ uvVersion: "0.12.21" });
+    const use = (...args: string[]) =>
+      run(f, ["-c", 'source gate/gate-lib.sh && gate__use_pinned_tools "$@"', "fixture", ...args]);
+    const swallowed = use("uv", "node");
+    assert.equal(swallowed.status, 1);
+    assertIncludes(
+      swallowed.stderr,
+      "Fix: call it as gate__use_pinned_tools <hint> [<tool>…]",
+    );
+    // With an empty hint, uv is checked and refused at its unpinned version.
+    const checked = use("", "uv", "node");
+    assert.equal(checked.status, 1);
+    assertIncludes(checked.stderr, `reports uv 0.12.21, but mise.lock pins uv ${UV_VERSION}`);
+    assert.deepEqual(readdirSync(f.state), []);
+  });
+
+  it("prints ~ and shims PATH entries escaped, so no control character in them reaches the log raw", () => {
+    const esc = String.fromCharCode(27);
+    const name = `x${esc}[2K\rok`;
+    const f = fixture();
+    const shims = plantShims(join(f.root, `${name}/mise/shims`));
+    for (const entry of [`~/${name}`, shims]) {
+      const r = useTools(f, `${entry}:${f.bin}:/usr/bin:/bin`);
+      assert.notEqual(r.status, 0, entry);
+      assertIncludes(r.stderr, "$'", entry);
+      assert.equal(r.stderr.includes("\r"), false, JSON.stringify(r.stderr));
+      assert.equal(r.stderr.includes(esc), false, JSON.stringify(r.stderr));
+    }
+    assert.deepEqual(readdirSync(f.state), []);
+  });
+
   it("keeps an empty PATH entry as it is, without looking it up among the recorded directories", () => {
     const f = fixture();
     // set -u, as every hook and script runs: a lookup of the empty key would abort the shell.
@@ -464,7 +643,7 @@ describe("pinned tools run without mise", () => {
     assert.notEqual(r.status, 0);
     assertIncludes(
       r.stderr,
-      `✗ pinned tools: install directory '${evil}' holds a character PATH or the export line cannot carry. Fix: bash scripts/setup-agent-environment.sh`,
+      `✗ pinned tools: install directory ${evil} holds a character PATH or the export line cannot carry. Fix: bash scripts/setup-agent-environment.sh`,
     );
     assert.deepEqual(readdirSync(f.state), []);
   });
@@ -499,6 +678,20 @@ describe("pinned tools run without mise", () => {
       pinned.stderr,
       `gitleaks checksum mismatch for ${join(gitleaksDir, "gitleaks")}`,
     );
+    assertIncludes(
+      pinned.stderr,
+      "release binary. Fix: run reviewed scripts/setup-agent-environment.sh to install repo-pinned gitleaks, then put the export PATH line it prints first on PATH",
+    );
+    // CI's check passes gitleaks' own fix through gate__require_locked_version: its pins and hashes,
+    // never the mise-action step's install_args.
+    const ci = checkInstalls(f, ["gitleaks"], `${gitleaksDir}:${f.bin}:/usr/bin:/bin`);
+    assert.equal(ci.status, 1);
+    assertIncludes(
+      ci.stderr,
+      `✗ gitleaks checksum mismatch for ${join(gitleaksDir, "gitleaks")} (`,
+    );
+    assertIncludes(ci.stderr, `release binary. ${GITLEAKS_FIX}`);
+    assert.equal(ci.stderr.includes("install_args"), false, ci.stderr);
     const lookup = run(
       f,
       ["-c", "source gate/gate-lib.sh && gate_gitleaks_bin", "fixture"],
@@ -601,11 +794,7 @@ describe("entry points take their tools from the pinned-tools record", () => {
 });
 
 describe("CI's check that mise-action's tools run from mise's install directories", () => {
-  const check = (f: Fixture, tools: string[], path: string, extra: Record<string, string> = {}) =>
-    run(f, ["scripts/check-mise-installs.sh", ...tools], path, {
-      MISE_DATA_DIR: f.root,
-      ...extra,
-    });
+  const check = checkInstalls;
 
   it("passes each tool under the installs directory at its mise.lock version and records their directories", () => {
     const f = fixture();
@@ -630,7 +819,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
     assert.equal(r.status, 1, r.stderr);
     assertIncludes(
       r.stderr,
-      `✗ node resolves to ${join(f.uvDir, "node")} with the record first on PATH, not to the node install in ${join(f.root, "installs/node", NODE_VERSION)}; removed the record`,
+      `✗ node resolves to ${join(f.uvDir, "node")} with the record first on PATH, not to the node install in ${join(f.root, "installs/node", NODE_VERSION)}; removed the record. Fix: keep node only in its own install directory: no earlier step may add a node to another tool's install directory on mise-action's PATH`,
     );
     assert.equal(existsSync(f.record), false);
     assert.deepEqual(readdirSync(f.state), []);
@@ -641,13 +830,16 @@ describe("CI's check that mise-action's tools run from mise's install directorie
     rmSync(f.record);
     const other = join(f.root, "runner-image");
     tool(join(other, "node"), `v${NODE_VERSION}`);
-    const absent = `✗ node: no PATH entry inside the node ${NODE_VERSION} install directory ${join(f.root, "installs/node", NODE_VERSION)} holds it after mise-action installed it`;
+    const absent = `✗ node: no PATH entry inside the node ${NODE_VERSION} install directory ${join(f.root, "installs/node", NODE_VERSION)} holds it after mise-action installed it. Fix: add node to the install_args of the job's mise-action step before this check, with add_shims_to_path: false`;
     const preinstalled = check(f, ["node"], `${other}:${f.bin}:/usr/bin:/bin`);
     assert.equal(preinstalled.status, 1);
     assertIncludes(preinstalled.stderr, absent);
     const wrong = check(f, ["uv"], `${f.uvDir}:${f.bin}:/usr/bin:/bin`);
     assert.equal(wrong.status, 1);
-    assertIncludes(wrong.stderr, `reports uv 0.12.21, but mise.lock pins uv ${UV_VERSION}`);
+    assertIncludes(
+      wrong.stderr,
+      `reports uv 0.12.21, but mise.lock pins uv ${UV_VERSION}. ${VERSION_FIX}`,
+    );
     const missing = check(f, ["node"], `${f.bin}:/usr/bin:/bin`);
     assert.equal(missing.status, 1);
     assertIncludes(missing.stderr, absent);
@@ -655,6 +847,17 @@ describe("CI's check that mise-action's tools run from mise's install directorie
     const shimmed = check(f, ["node"], `${shims}:${f.nodeDir}:${f.bin}:/usr/bin:/bin`);
     assert.equal(shimmed.status, 1);
     assertIncludes(shimmed.stderr, `PATH holds the shims directory ${shims}`);
+    assertIncludes(
+      shimmed.stderr,
+      "Fix: set add_shims_to_path: false on the job's mise-action step and drop any earlier step that puts a shims directory on PATH.",
+    );
+    // A tool mise.lock does not pin names the pin fix, without setup.
+    const unpinned = check(f, ["gitleaks"], `${f.bin}:/usr/bin:/bin`);
+    assert.equal(unpinned.status, 1);
+    assertIncludes(
+      unpinned.stderr,
+      "mise.lock must hold exactly one entry for gitleaks (found: none). Fix: give each checked tool exactly one entry in mise.lock: edit its pin in .mise.toml, regenerate mise.lock from it and commit both files",
+    );
     assert.equal(check(f, [], `${f.bin}:/usr/bin:/bin`).status, 2);
     assert.equal(existsSync(f.record), false);
     assert.deepEqual(readdirSync(f.state), []);
@@ -668,7 +871,10 @@ describe("CI's check that mise-action's tools run from mise's install directorie
     tool(join(split, "uv"), `uv ${UV_VERSION} (fixture 2026-01-01)`);
     const newline = check(f, ["uv"], `${split}:${f.bin}:/usr/bin:/bin`);
     assert.equal(newline.status, 1);
-    assertIncludes(newline.stderr, "holds a character PATH or the export line cannot carry");
+    assertIncludes(
+      newline.stderr,
+      `holds a character PATH or the export line cannot carry. ${DIR_FIX}`,
+    );
     assert.equal(existsSync(f.record), false);
     assert.deepEqual(readdirSync(f.state), []);
     // The runner also splits GITHUB_PATH lines on a carriage return.
@@ -678,6 +884,87 @@ describe("CI's check that mise-action's tools run from mise's install directorie
     assert.equal(carriageReturn.status, 1);
     assertIncludes(carriageReturn.stderr, "holds a character PATH or the export line cannot carry");
     assert.equal(existsSync(f.record), false);
+    assert.deepEqual(readdirSync(f.state), []);
+  });
+
+  it("refuses an install directory whose name holds a control character before running anything in it, and prints the name escaped", () => {
+    const esc = String.fromCharCode(27);
+    const name = `x${esc}[2K\rok`;
+    const f = fixture();
+    rmSync(f.record);
+    // Under the installs directory, a uv that reports the locked version and logs if it ever runs, and
+    // one Bash cannot execute, which would make Bash print its own diagnostic, naming the path raw.
+    const ran = join(f.root, "uv-ran");
+    const named = join(f.root, `installs/uv/${UV_VERSION}/${name}`);
+    mkdirSync(named, { recursive: true });
+    writeFileSync(
+      join(named, "uv"),
+      `#!/usr/bin/env bash\necho ran >> '${ran}'\necho 'uv ${UV_VERSION} (fixture 2026-01-01)'\n`,
+      { mode: 0o755 },
+    );
+    const broken = join(f.root, `installs/uv/${UV_VERSION}/broken-${name}`);
+    mkdirSync(broken, { recursive: true });
+    writeFileSync(join(broken, "uv"), "#!/nonexistent-interp\n", { mode: 0o755 });
+    for (const dir of [named, broken]) {
+      const r = check(f, ["uv"], `${dir}:${f.bin}:/usr/bin:/bin`);
+      assert.equal(r.status, 1, r.stderr);
+      assert.equal(existsSync(ran), false, "a uv in a refused directory ran");
+      assertIncludes(r.stderr, "✗ pinned tools: install directory $'");
+      assertIncludes(r.stderr, `holds a character PATH or the export line cannot carry. ${DIR_FIX}`);
+      assert.equal(r.stderr.includes("\r"), false, JSON.stringify(r.stderr));
+      assert.equal(r.stderr.includes(esc), false, JSON.stringify(r.stderr));
+      assert.equal(existsSync(f.record), false);
+    }
+    assert.deepEqual(readdirSync(f.state), []);
+  });
+
+  it("fails the job with CI's fix, never the setup fix, when a tool's own version command fails", () => {
+    const f = fixture();
+    rmSync(f.record);
+    writeFileSync(join(f.uvDir, "uv"), "#!/usr/bin/env bash\nexit 3\n", { mode: 0o755 });
+    const r = check(f, ["uv"], `${f.uvDir}:${f.bin}:/usr/bin:/bin`);
+    assert.equal(r.status, 1);
+    assertIncludes(r.stderr, `${join(f.uvDir, "uv")} --version failed. ${VERSION_FIX}`);
+    assert.equal(existsSync(f.record), false);
+    assert.deepEqual(readdirSync(f.state), []);
+  });
+
+  it("removes a record the gate would refuse with the job's fix, never the setup fix", () => {
+    // Each tool passes in its own install directory, but uv's, recorded first, also holds a node at
+    // another version, so the gate would run that node.
+    const f = fixture();
+    rmSync(f.record);
+    tool(join(f.uvDir, "node"), "v20.0.0");
+    const r = check(f, ["uv", "node"], `${f.uvDir}:${f.nodeDir}:${f.bin}:/usr/bin:/bin`);
+    assert.equal(r.status, 1, r.stderr);
+    const recordFix = RECORD_FIX;
+    assertIncludes(
+      r.stderr,
+      `${join(f.uvDir, "node")} reports node 20.0.0, but mise.lock pins node ${NODE_VERSION}. ${recordFix}`,
+    );
+    assertIncludes(
+      r.stderr,
+      `✗ pinned tools: removed the record the gate would refuse for the reason above. ${recordFix}`,
+    );
+    assert.equal(r.stderr.includes("setup-agent-environment"), false, r.stderr);
+    assert.equal(existsSync(f.record), false);
+    assert.deepEqual(readdirSync(f.state), []);
+  });
+
+  it("names a writable record directory as the fix when it cannot write the record, printed escaped", () => {
+    // A checkout whose path holds a space, which the refusal prints escaped.
+    const f = fixture({ repoName: "re po" });
+    // A file where the record's directory goes: mkdir -p refuses it, even as root.
+    const records = join(f.repo, ".git/pinned-tools");
+    rmSync(records, { recursive: true });
+    writeFileSync(records, "");
+    const r = check(f, ["uv"], `${f.uvDir}:${f.bin}:/usr/bin:/bin`);
+    assert.equal(r.status, 1, r.stderr);
+    const escaped = (path: string) => path.replace("re po", "re\\ po");
+    assertIncludes(
+      r.stderr,
+      `✗ pinned tools: cannot write ${escaped(f.record)}. Fix: make ${escaped(records)} a directory you can write, then run the same command again\n`,
+    );
     assert.deepEqual(readdirSync(f.state), []);
   });
 });
@@ -791,7 +1078,7 @@ const ALLOWED: { file: string; line: string; reason: string }[] = [
   },
   {
     file: "gate/gate-lib.sh",
-    line: `echo "✗ pinned tools: mise.lock must hold exactly one entry for $2 (found: \${versions:-none}). Fix: edit the pin in .mise.toml, run 'mise lock', then rerun repository setup" >&2`,
+    line: `echo "✗ pinned tools: mise.lock must hold exactly one entry for $2 (found: \${versions:-none}). \${3:-Fix: edit the pin in .mise.toml, run 'mise lock', then rerun repository setup}" >&2`,
     reason:
       "the lock refusal names the exact pin-maintenance command a person runs to regenerate mise.lock: a message, not a call",
   },
