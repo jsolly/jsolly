@@ -99,10 +99,15 @@ record_pinned_tools() (
     fi
     found=""
     for dir in "${listed[@]}"; do
-      # A missing directory is a broken install, fixed like one; a shims directory or a name PATH cannot
-      # carry comes from the data directory mise was given.
-      dir_fix="Fix: point MISE_DATA_DIR at a plain absolute directory that is not a shims directory, then rerun bash scripts/setup-agent-environment.sh"
-      [[ "$dir" == /* && -d "$dir" ]] || dir_fix="$fix"
+      # A missing absolute bin directory is a broken install, which a reinstall repairs. A relative
+      # one, existing or not, comes from a relative MISE_DATA_DIR, which a reinstall would recreate
+      # just as relative (so a delete Fix would loop); it, a name PATH cannot carry and a shims
+      # directory are all fixed in the data directory.
+      if [[ "$dir" == /* && ! -d "$dir" ]]; then
+        dir_fix="$fix"
+      else
+        dir_fix="Fix: point MISE_DATA_DIR at a plain absolute directory that is not a shims directory, then rerun bash scripts/setup-agent-environment.sh"
+      fi
       gate__check_pinned_dir "$dir" "($tool@$version, as mise bin-paths printed it). $dir_fix" || exit 1
       [[ ! -x "$dir/$tool" ]] || found="$dir/$tool"
       [[ -n "${seen[$dir]:-}" ]] || { seen[$dir]=1; dirs+=("$dir"); }
