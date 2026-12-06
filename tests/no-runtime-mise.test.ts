@@ -558,6 +558,10 @@ describe("pinned tools run without mise", () => {
   });
 
   it("refuses a record call without its root, hint, tool, -- or directory before recording anything", () => {
+    const CALL_FORMS: Record<string, string> = {
+      gate_write_pinned_tools_record: "Fix: call it as gate_write_pinned_tools_record <root> <dir>…",
+      gate_record_pinned_tools: "Fix: call it as gate_record_pinned_tools <root> <hint> <tool>… -- <dir>…",
+    };
     const hint = "(fixture). Fix: x";
     const cases: [string, string[]][] = [
       // The writer takes a root and directories only.
@@ -579,8 +583,8 @@ describe("pinned tools run without mise", () => {
       const r = run(f, ["-c", `source gate/gate-lib.sh && ${call}`, "fixture", ...named]);
       const label = `${call} ${JSON.stringify(args)}`;
       assert.equal(r.status, 1, label);
-      // The called function refuses itself, naming its own call form.
-      assertIncludes(r.stderr, `Fix: call it as ${call.split(" ")[0]} <root> `, label);
+      // The called function refuses itself, naming its whole call form to the end of the line.
+      assertIncludes(r.stderr, `${CALL_FORMS[call.slice(0, call.indexOf(" "))]}\n`, label);
       assert.deepEqual(readdirSync(join(f.repo, ".git/pinned-tools")), [], label);
     }
   });
