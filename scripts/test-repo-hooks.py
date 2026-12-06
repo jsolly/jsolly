@@ -5,6 +5,7 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import shlex
 import stat
@@ -493,6 +494,12 @@ def _q(path) -> str:
     return str(path).replace(' ', '\\ ')
 
 
+def _printf_q(text: str) -> str:
+    """`text` as Bash's printf %q writes it, whatever characters it holds."""
+    return subprocess.run([_bash(), '-c', 'printf %q "$1"', '_', text], text=True,
+                          capture_output=True, check=True).stdout
+
+
 def _fixture_path(*first):
     """`first`, then the directories of any rm wrapper ahead of the system one (a hosted session's
     rm guard), then the system directories."""
@@ -733,6 +740,110 @@ class PinnedToolsSetup(unittest.TestCase):
                     self.assertTrue((f['tmp'] / 'external-uv' / 'bin' / 'uv').is_file())
                 self.assertFalse(f['record'].exists())
                 self.assertNotIn('export PATH=', result.stdout)
+
+    def run_bytes(self, f, **env):
+        """Run setup reading bytes, decoded without newline translation, so a raw carriage return stays
+        visible."""
+        result = subprocess.run(f['command'], env=dict(f['env'], **env), capture_output=True)
+        return result.returncode, result.stdout.decode(), result.stderr.decode()
+
+    def test_setup_prints_a_tool_without_this_platforms_build_escaped(self):
+        # A tool .mise.toml names and mise.lock pins with no build for this platform is skipped with a
+        # bullet. Its name and version come from those files, so a control character in either prints
+        # escaped and cannot rewrite the line.
+        f = self.fixture(('linux-x64', 'linux-arm64', 'macos-arm64'))
+        name, version = 'x\x1b[2K\rok', '1\x1b[2K\r2'
+        (f['root'] / '.mise.toml').write_text(f['toml'] + f'"{name}" = "1"\n')
+        (f['root'] / 'mise.lock').write_text(f['lock'] + f'\n[[tools."{name}"]]\nversion = "{version}"\n')
+        code, stdout, stderr = self.run_bytes(f)
+        self.assertEqual(code, 0, stderr)
+        platform = re.search(r'has no (\S+) build', stdout)
+        self.assertTrue(platform, stdout)
+        self.assertIn(f'• {_printf_q(name)} {_printf_q(version)}: mise.lock has no {platform[1]} build; not '
+                      'installed on this host', stdout.split('\n'))
+        self.assertNotIn('\x1b', stdout)
+        self.assertNotIn('\r', stdout)
+
+    def test_setup_refusals_print_a_locked_version_escaped(self):
+        # TOML strings may hold C1 controls, so a version such as 0.12.22<U+009B>2K parses and could reach
+        # setup's refusals once mise installed it. Each one names the tool and version escaped.
+        version = '0.12.22\u009b2K'
+        label = f'uv@{_printf_q(version)}'
+        for name in ('elsewhere', 'listed', 'missing', 'empty'):
+            with self.subTest(name):
+                f = self.fixture(('linux-x64', 'linux-arm64', 'macos-arm64'))
+                (f['root'] / 'mise.lock').write_text(
+                    f['lock'].replace('version = "0.12.22"', f'version = "{version}"'), encoding='utf-8')
+                own = f['data'] / 'installs' / 'uv' / version
+                outside = (f"Fix: mise listed a directory outside uv's install directory {_printf_q(str(own))}; "
+                           'make MISE_DATA_DIR')
+                env = {}
+                if name == 'elsewhere':
+                    # The uv mise lists reports 0.12.22 and lies outside the locked version's root.
+                    expected = f'but mise.lock pins uv {_printf_q(version)}. (the {label} install). {outside}'
+                elif name == 'listed':
+                    # mise lists an install directory under the locked version's root, which holds the C1 byte.
+                    (own / 'bin').mkdir(parents=True)
+                    env['FIXTURE_BIN_PATHS'] = json.dumps({'uv': str(own / 'bin')})
+                    expected = f'({label}, as mise bin-paths printed it). Fix: point MISE_DATA_DIR'
+                elif name == 'missing':
+                    # A listed absolute directory that does not exist gets the reinstall fix.
+                    env['FIXTURE_BIN_PATHS'] = json.dumps({'uv': str(own / 'bin')})
+                    expected = f'({label}, as mise bin-paths printed it). Fix: delete {_printf_q(str(own))}, then'
+                else:
+                    # A listed directory that holds no uv.
+                    empty = f['data'] / 'empty'
+                    empty.mkdir()
+                    env['FIXTURE_BIN_PATHS'] = json.dumps({'uv': str(empty)})
+                    expected = (f'✗ no executable uv in the {label} install directories: {_printf_q(str(empty))}. '
+                                f'{outside}')
+                code, stdout, stderr = self.run_bytes(f, **env)
+                self.assertNotEqual(code, 0, stdout)
+                self.assertIn(expected, stderr)
+                self.assertNotIn('\u009b', stderr)
+                self.assertFalse(f['record'].exists())
+
+    def test_setup_refusals_print_a_tool_name_escaped(self):
+        # A tool's name comes from .mise.toml, so a control character in it prints escaped on each refusal
+        # that names it: no lock entry, no executable in its install directories, and no version check.
+        name = 'x\x1b[2K\rok'
+        platforms = ('linux-x64', 'linux-arm64', 'macos-arm64')
+        builds = ''.join(f'\n[tools."{name}"."platforms.{platform}"]\nurl = "https://example.invalid/x"\n'
+                         for platform in platforms)
+        for route in ('unlocked', 'no executable', 'no version check'):
+            with self.subTest(route):
+                f = self.fixture(platforms)
+                (f['root'] / '.mise.toml').write_text(f['toml'] + f'"{name}" = "1"\n')
+                env = {}
+                if route == 'unlocked':
+                    expected = (f'✗ pinned tools: mise.lock must hold exactly one entry for {_printf_q(name)} '
+                                "(found: none). Fix: edit the pin in .mise.toml, run 'mise lock', then rerun "
+                                'repository setup')
+                else:
+                    (f['root'] / 'mise.lock').write_text(f['lock'] + f'\n[[tools."{name}"]]\nversion = "1"\n' + builds)
+                    # mise lists a directory outside the tool's own install directory, whose name holds the
+                    # control characters and so would be refused before anything in it is looked at.
+                    own = f['data'] / 'installs' / name / '1'
+                    listed = f['data'] / 'listed'
+                    listed.mkdir()
+                    env['FIXTURE_BIN_PATHS'] = json.dumps({'uv': str(f['installed']), name: str(listed)})
+                    label = f'{_printf_q(name)}@1'
+                    if route == 'no executable':
+                        expected = (f'✗ no executable {_printf_q(name)} in the {label} install directories: '
+                                    f'{_printf_q(str(listed))}. Fix: mise listed a directory outside '
+                                    f"{_printf_q(name)}'s install directory {_printf_q(str(own))}; make")
+                    else:
+                        # An executable of this name is there, but gate-lib reads no version report for it.
+                        (listed / name).write_text('#!/usr/bin/env bash\necho 1\n')
+                        (listed / name).chmod(0o755)
+                        expected = (f'✗ pinned tools: no version check for {_printf_q(name)}. Fix: add a pattern '
+                                    f'for {_printf_q(name)} to gate__reported_version in gate/gate-lib.sh')
+                code, stdout, stderr = self.run_bytes(f, **env)
+                self.assertNotEqual(code, 0, stdout)
+                self.assertIn(expected, stderr)
+                self.assertNotIn('\x1b', stderr)
+                self.assertNotIn('\r', stderr)
+                self.assertFalse(f['record'].exists())
 
     def test_setup_names_gitleaks_pin_drift_before_a_reinstall(self):
         # A gitleaks that reports the pinned version but is not the pinned release's bytes: a reinstall
