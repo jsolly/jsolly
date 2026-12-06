@@ -934,7 +934,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
       r.stderr,
       `✗ node resolves to ${join(f.uvDir, "node")} with the record first on PATH, not to the node install in ${join(f.root, "installs/node", NODE_VERSION)}; removed the record. Fix: keep node only in its own install directory: no earlier step may add a node to another tool's install directory on mise-action's PATH`,
     );
-    assert.equal(existsSync(f.record), false);
+    assert.deepEqual(readdirSync(dirname(f.record)), []);
     assert.deepEqual(readdirSync(f.state), []);
   });
 
@@ -972,7 +972,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
       "mise.lock must hold exactly one entry for gitleaks (found: none). Fix: give each checked tool exactly one entry in mise.lock: edit its pin in .mise.toml, regenerate mise.lock from it and commit both files",
     );
     assert.equal(check(f, [], `${f.bin}:/usr/bin:/bin`).status, 2);
-    assert.equal(existsSync(f.record), false);
+    assert.deepEqual(readdirSync(dirname(f.record)), []);
     assert.deepEqual(readdirSync(f.state), []);
   });
 
@@ -988,7 +988,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
       newline.stderr,
       `holds a character PATH or the export line cannot carry. ${DIR_FIX}`,
     );
-    assert.equal(existsSync(f.record), false);
+    assert.deepEqual(readdirSync(dirname(f.record)), []);
     assert.deepEqual(readdirSync(f.state), []);
     // The runner also splits GITHUB_PATH lines on a carriage return.
     const crSplit = join(f.root, `installs/uv/${UV_VERSION}/bin\r${f.root}`);
@@ -996,7 +996,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
     const carriageReturn = check(f, ["uv"], `${crSplit}:${f.bin}:/usr/bin:/bin`);
     assert.equal(carriageReturn.status, 1);
     assertIncludes(carriageReturn.stderr, "holds a character PATH or the export line cannot carry");
-    assert.equal(existsSync(f.record), false);
+    assert.deepEqual(readdirSync(dirname(f.record)), []);
     assert.deepEqual(readdirSync(f.state), []);
   });
 
@@ -1026,7 +1026,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
       assertIncludes(r.stderr, `holds a character PATH or the export line cannot carry. ${DIR_FIX}`);
       assert.equal(r.stderr.includes("\r"), false, JSON.stringify(r.stderr));
       assert.equal(r.stderr.includes(esc), false, JSON.stringify(r.stderr));
-      assert.equal(existsSync(f.record), false);
+      assert.deepEqual(readdirSync(dirname(f.record)), []);
     }
     assert.deepEqual(readdirSync(f.state), []);
   });
@@ -1038,7 +1038,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
     const r = check(f, ["uv"], `${f.uvDir}:${f.bin}:/usr/bin:/bin`);
     assert.equal(r.status, 1);
     assertIncludes(r.stderr, `${join(f.uvDir, "uv")} --version failed. ${VERSION_FIX}`);
-    assert.equal(existsSync(f.record), false);
+    assert.deepEqual(readdirSync(dirname(f.record)), []);
     assert.deepEqual(readdirSync(f.state), []);
   });
 
@@ -1060,7 +1060,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
       `✗ pinned tools: removed the record the gate would refuse for the reason above. ${recordFix}`,
     );
     assert.equal(r.stderr.includes("setup-agent-environment"), false, r.stderr);
-    assert.equal(existsSync(f.record), false);
+    assert.deepEqual(readdirSync(dirname(f.record)), []);
     assert.deepEqual(readdirSync(f.state), []);
   });
 
@@ -1116,7 +1116,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
       assert.equal(r.stderr.includes("\r"), false, JSON.stringify(r.stderr));
       assert.equal(r.stderr.includes(esc), false, JSON.stringify(r.stderr));
     }
-    assert.equal(existsSync(f.record), false);
+    assert.deepEqual(readdirSync(dirname(f.record)), []);
     assert.deepEqual(readdirSync(f.state), []);
   });
 
@@ -1142,7 +1142,7 @@ describe("CI's check that mise-action's tools run from mise's install directorie
         assert.equal(r.stderr.includes(raw), false, JSON.stringify(r.stderr));
       }
     }
-    assert.equal(existsSync(f.record), false);
+    assert.deepEqual(readdirSync(dirname(f.record)), []);
     assert.deepEqual(readdirSync(f.state), []);
   });
 });
