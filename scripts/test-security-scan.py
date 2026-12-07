@@ -1,4 +1,4 @@
-"""Exercise outgoing Git objects and Cursor snapshots, including bypassed commits."""
+"""Exercise outgoing Git objects and Cursor scans, including bypassed commits."""
 import hashlib
 import importlib.util
 import io
@@ -68,27 +68,20 @@ def git(root, *args):
 def repo(tmp_path):
     root = tmp_path / 'repo'
     root.mkdir()
-    manifest = json.loads((ROOT / 'config/agents/repository.json').read_text())
-    for name in [*manifest['files'], 'config/agents/repository.json', '.mise.toml', 'mise.lock']:
+    for name in ['.git-hooks/pre-commit', '.git-hooks/pre-push', 'gate/gate-lib.sh', 'gate/security-scan.py',
+                 'scripts/repo-python.sh', 'scripts/setup-agent-environment.sh', '.mise.toml', 'mise.lock']:
         target = root / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, target)
     git(root, 'init', '-q', '-b', 'main')
     # The hooks and the Cursor scan take gitleaks from setup's record, as in any clone.
     record_pinned_tools(root, pinned_dir('gitleaks'))
-    git(root, 'remote', 'add', 'origin', 'https://github.com/' + manifest['repo'] + '.git')
     (root / 'safe.txt').write_text('safe baseline\n')
     git(root, 'add', '.')
     git(root, 'commit', '-qm', 'baseline')
     git(root, 'update-ref', 'refs/remotes/origin/main', 'HEAD')
-    tool(root, 'install')
+    git(root, 'config', '--local', 'core.hooksPath', '.git-hooks')
     return root
-
-
-def tool(root, *args):
-    return subprocess.check_output(
-        [sys.executable, '-I', str(root / 'scripts/repo-hooks.py'), *args, '--root', str(root)],
-        cwd=root, text=True).strip()
 
 
 def secret():
@@ -104,11 +97,8 @@ def commit_secret(root):
 
 
 def prepush(root, tmp_path, lines):
-    # Invoke the real installed entry, not a copied shell hook without its trust chain.
-    hooks = Path(subprocess.check_output(
-        ['git', '-C', str(root), 'config', '--type=path', '--get', 'core.hooksPath'],
-        text=True).strip())
-    return subprocess.run(['bash', str(hooks / 'pre-push'), 'origin'],
+    # Invoke the tracked hook Git runs, with the arguments and stdin Git gives it.
+    return subprocess.run(['bash', str(root / '.git-hooks/pre-push'), 'origin'],
                           cwd=root, input=lines, text=True, capture_output=True)
 
 
@@ -280,37 +270,6 @@ def test_ci_attempts_dependency_scan_after_source_failure(repo, monkeypatch):
     assert calls == ['workflow', 'source', 'dependencies']
 
 
-def test_installed_push_refuses_corrupt_library_before_execution(repo, tmp_path):
-    hooks = Path(git(repo, 'config', '--local', '--get', 'core.hooksPath'))
-    marker = tmp_path / 'unverified-library-executed'
-    library = hooks.parent / 'gate/gate-lib.sh'
-    library.write_text('touch "' + str(marker) + '"\n' + library.read_text())
-    result = prepush(repo, tmp_path, '')
-    assert result.returncode != 0
-    assert not marker.exists()
-    assert 'corrupt' in result.stderr
-
-
-def test_installed_push_refuses_foreign_origin_even_for_deletions(repo, tmp_path):
-    head = git(repo, 'rev-parse', 'HEAD')
-    git(repo, 'remote', 'set-url', 'origin', 'https://github.com/foreign/fixture.git')
-    result = prepush(repo, tmp_path, f'(delete) {"0" * 40} refs/heads/main {head}\n')
-    assert result.returncode != 0
-    assert 'identity' in result.stderr
-
-
-def test_installed_push_refuses_revoked_bundle_authorization(repo, tmp_path):
-    hook = repo / '.git-hooks/pre-commit'
-    hook.write_text(hook.read_text() + '\n# reviewed fixture update\n')
-    digest = tool(repo, 'digest')
-    tool(repo, 'approve', '--digest', digest)
-    tool(repo, 'install')
-    git(repo, 'config', '--local', '--unset-all', 'repo.trustedGateBundle')
-    result = prepush(repo, tmp_path, '')
-    assert result.returncode != 0
-    assert 'not trusted' in result.stderr
-
-
 def test_fixture_execution_cannot_mutate_an_inherited_outer_index(repo, tmp_path):
     outer_index = repo / '.git/index'
     before = outer_index.read_bytes()
@@ -326,26 +285,17 @@ def test_fixture_execution_cannot_mutate_an_inherited_outer_index(repo, tmp_path
     assert outer_index.read_bytes() == before
 
 
-def test_native_push_rejects_stale_worktree_snapshot_before_sourcing(repo, tmp_path):
-    old_hooks = Path(git(repo, 'config', '--local', '--get', 'core.hooksPath'))
-    hook = repo / '.git-hooks/pre-commit'
-    hook.write_text(hook.read_text() + '\n# independently reviewed second bundle\n')
-    digest = tool(repo, 'digest')
-    tool(repo, 'approve', '--digest', digest)
-    tool(repo, 'install')
-    new_hooks = Path(git(repo, 'config', '--local', '--get', 'core.hooksPath'))
-    assert old_hooks != new_hooks
-    git(repo, 'config', 'extensions.worktreeConfig', 'true')
-    git(repo, 'config', '--worktree', 'core.hooksPath', str(old_hooks))
-    marker = tmp_path / 'stale-library-executed'
-    library = old_hooks.parent / 'gate/gate-lib.sh'
-    library.write_text('touch "' + str(marker) + '"\n' + library.read_text())
-    # Let Git choose the effective entry, including its config.worktree override.
-    result = subprocess.run(['git', '-C', str(repo), 'hook', 'run', 'pre-push', '--', 'origin'],
-                            input='', text=True, capture_output=True)
-    assert result.returncode != 0
-    assert not marker.exists()
-    assert 'snapshot or worktree hooksPath is stale' in result.stderr
+def test_native_push_runs_the_tracked_pre_push(repo, tmp_path):
+    remote = tmp_path / 'remote.git'
+    subprocess.check_output(['git', 'init', '-q', '--bare', str(remote)])
+    git(repo, 'push', '-q', str(remote), 'HEAD:refs/heads/main')
+    commit_secret(repo)
+    # A real push: Git picks the hook from core.hooksPath and feeds it the ref records.
+    result = subprocess.run(['git', '-C', str(repo), 'push', str(remote), 'HEAD:refs/heads/main'],
+                            text=True, capture_output=True)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert 'leaks found' in result.stderr
+    assert secret() not in result.stdout + result.stderr
 
 
 def test_pre_push_takes_gitleaks_only_from_the_pinned_tools_record(repo, tmp_path):

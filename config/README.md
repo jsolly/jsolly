@@ -12,13 +12,6 @@ registrations. Executable helpers and behavioral
 instructions remain with their owners. Gitleaks continues to use its pinned
 built-in rules; there is no repository-specific scanner configuration.
 
-Repository-owned hook identity and its fixed trusted-bundle roster live at
-`config/agents/repository.json`. Current checkouts require this owner and refuse a
-retired root `.repo-independent.json`, including a dangling link. The hook helper
-supports an explicit reviewed upgrade from a bounded authenticated old installed
-snapshot; [hook trust](../docs/development.md#hook-trust) describes the procedure.
-No current-checkout legacy fallback or duplicated owner is retained.
-
 Move optional root-level settings to the relevant `config/<domain>/` directory
 or their natural owner. Preserve valid existing nested, component-owned and
 tool-owned configuration; test configuration may live under `tests/`. Create only
@@ -32,8 +25,8 @@ Validate with `npm ci`, `npm run check:md` and the full `npm run gate`. This
 repository requires no external configuration checkout, home links, generation
 step or automatic synchronization.
 
-`python/pytest.ini` owns Python test discovery: the `test-*.py` hook fixtures and
-the README link-checker and README contract tests. `npm run test:python` selects it explicitly.
+`python/pytest.ini` owns Python test discovery: the `test-*.py` repository setup, committing-tree and
+security-scan tests and the README link-checker and README contract tests. `npm run test:python` selects it explicitly.
 
 `typescript/tooling.json` owns strict checking for the Vitest TypeScript tests.
 `npm run check:ts` selects it explicitly; no root TypeScript adapter is needed.

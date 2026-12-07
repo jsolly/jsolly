@@ -84,60 +84,24 @@ binary only when it matches `GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64` in
 `gate/gate-lib.sh`. `tests/no-runtime-mise.test.ts` fails when tracked text
 outside setup names mise, and checks those workflow steps.
 
-## Hook trust
+## Git hooks
 
-The dispatcher lives in this clone's Git common directory, shared only by its
-linked worktrees. It registers pre-commit and pre-push. The complete hook/library/setup
-bundle must match current reviewed `origin/main`, or a deliberately approved exact
-bundle digest. Missing files, symlinks, unreviewed modes and a foreign origin fail
-closed. The dispatcher executes a verified snapshot, then runs quality scripts in
-the committing checkout. Re-run reviewed setup after changing tool setup on main.
+Local agents are trusted. Setup runs `git config --local core.hooksPath .git-hooks`,
+so Git runs `.git-hooks/pre-commit` and `.git-hooks/pre-push` straight from the
+working tree, with no snapshot, digest or approval. The path is relative, so each
+linked worktree runs its own hooks; setup gives a worktree-scoped `core.hooksPath`
+the same value, and fails loudly if a dependency install changed it. Claude desktop
+writes the primary's value, made absolute, into each linked worktree
+(anthropics/claude-code#88747); `gate_enter_committing_tree` then hands over to the
+committing tree's own hook of the same name, so a commit always gates the tree it
+commits. A change to a hook or `gate/gate-lib.sh` takes effect on the next
+commit, with nothing to approve or reinstall. Cursor's `.cursor/hooks.json` runs
+the checkout's own `gate/security-scan.py cursor` directly.
 
-This is hook-registration integrity, not a sandbox. Never check out or execute
-third-party/fork PR code in a trusted clone; review its diff through GitHub. Do not
-run its npm lifecycle or setup scripts. Use a separate disposable environment when
-execution of untrusted code has been explicitly authorized.
-
-After independent semantic/security review of your own gate change, get its exact
-digest with `bash scripts/repo-python.sh scripts/repo-hooks.py digest`. Use the installed snapshot's
-`approve --root <absolute-repo-root> --digest <reviewed-digest>` command, with actual
-values, to approve only those bytes; never approve a fork's bundle. Approvals are
-repo-local. Revoke explicit approvals with `git config --local --unset-all
-repo.trustedGateBundle`; current reviewed main remains trusted. Changing origin
-invalidates the bundle identity. No environment variable selects another library.
-
-For the first scanner-roster transition, an installed pre-scanner helper cannot
-parse the new roster. After independently reviewing the complete candidate
-bundle, use that reviewed candidate's helper for `digest` and `approve`, then
-`install` and `verify`. The candidate helper authenticates the old installed
-snapshot before granting an exact-digest approval. Do not use this procedure
-for arbitrary branch code or an unreviewed helper.
-
-```bash
-digest="$(bash scripts/repo-python.sh scripts/repo-hooks.py digest)" &&
-  bash scripts/repo-python.sh scripts/repo-hooks.py approve --digest "$digest" &&
-  bash scripts/repo-python.sh scripts/repo-hooks.py install &&
-  bash scripts/repo-python.sh scripts/repo-hooks.py verify
-```
-
-The authoritative identity manifest is `config/agents/repository.json`. Current
-checkouts refuse a retired root `.repo-independent.json`, including dangling links.
-An installed snapshot from before this relocation needs the explicit upgrade flow.
-After reviewing the complete candidate hook bundle, run from its repository root:
-
-```bash
-digest="$(bash scripts/repo-python.sh scripts/repo-hooks.py digest)" &&
-  bash scripts/repo-python.sh scripts/repo-hooks.py approve-upgrade --digest "$digest" &&
-  bash scripts/repo-python.sh scripts/repo-hooks.py install &&
-  bash scripts/repo-python.sh scripts/repo-hooks.py verify
-```
-
-The upgrade reauthorizes the exact old installed snapshot against protected
-`origin/main` or an existing repo-local approval, verifies its origin, files, modes,
-digest and dispatcher, then approves only the reviewed new digest. It does not
-trust an old manifest in the candidate checkout. Once reviewed main has the new
-layout, ordinary setup installs it directly, including over a valid old snapshot.
-Older checkouts must merge the reviewed migration before rerunning setup.
+Never check out or execute third-party/fork PR code in a trusted clone; review its
+diff through GitHub. Do not run its npm lifecycle or setup scripts. Use a separate
+disposable environment when execution of untrusted code has been explicitly
+authorized.
 
 ## Review and integration
 
@@ -188,7 +152,7 @@ Cursor gate, CI coverage and remaining human installation steps.
 
 ## TypeScript push-policy tests
 
-`npm test` runs Vitest against the installed pre-push dispatcher in isolated Git
+`npm test` runs Vitest against the tracked `.git-hooks/pre-push` in isolated Git
 fixtures. Network-tool stand-ins fail if the hook attempts Semgrep, OSV, or a
 reachability probe. The suite also verifies real gitleaks history and redaction.
 `npm run check:ts` uses `config/typescript/tooling.json` for strict checking.
@@ -204,14 +168,12 @@ gates enforce it. Pytest 9.0.2 is present in the checker environment to type fix
 The dynamically loaded CLI in the link tests has a precise protocol; the real
 implementation is checked separately and exercised by those same offline tests.
 
-Coverage is intentionally partial: `scripts/repo-hooks.py`,
-`scripts/test-repo-hooks.py` and the frozen
-`scripts/fixtures/repo-hooks-legacy.py` remain outside this initial typing slice
-while the separate hook rollout owns them. This does not establish strict typing
+Coverage is intentionally partial: `scripts/test-repo-setup.py` remains outside
+this initial typing slice. This does not establish strict typing
 for the whole repository. No runtime or test file within the README slice is
 excluded.
 
-Run `npm run test:python` for the repository hook, bootstrap and
+Run `npm run test:python` for the repository setup, committing-tree, bootstrap and
 README link-checker and README contract regressions. The gate uses the same pytest 9.0.2 runner through the
 pinned uv's uvx (`gate/run-pinned.sh`).
 The existing TestCase assertions, cleanup and subtests remain intact under
