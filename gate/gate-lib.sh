@@ -304,15 +304,27 @@ gate_check_bash_floor() { # [<exempt glob>…]
 }
 
 # === Pinned tools ===============================================================
-# .mise.toml and mise.lock pin node, uv, gitleaks and osv-scanner. Put their install directories first
-# on PATH (mise env), so the commands the gate runs anywhere, test fixtures in temporary directories
-# included, get the locked versions. A named tool that is not installed fails loudly rather than
-# falling through to another version on PATH.
+# .mise.toml and mise.lock pin node, uv, gitleaks and osv-scanner. Put each named tool's mise install
+# directory first on PATH, so the commands the gate runs anywhere, test fixtures in temporary
+# directories included, get the locked version, and nothing else from mise joins PATH. A tool that
+# .mise.toml does not pin, or that is not installed, fails loudly instead of falling through to
+# another version on PATH. The checkout being gated already runs its own hooks, so its .mise.toml is
+# trusted for these calls; a new linked worktree needs no `mise trust` first.
 gate_use_mise_tools() { # <tool>…
-  local missing env
+  local tool listed dir found dirs=""
   command -v mise >/dev/null || { echo "✗ mise is not on PATH. Fix: bash scripts/setup-agent-environment.sh" >&2; return 1; }
-  missing="$(mise ls --current --missing "$@" </dev/null)" || return 1
-  [[ -z "$missing" ]] || { printf '✗ not installed at the mise.lock version:\n%s\n  Fix: bash scripts/setup-agent-environment.sh\n' "$missing" >&2; return 1; }
-  env="$(mise env --shell bash </dev/null)" || return 1
-  eval "$env"
+  for tool in "$@"; do
+    listed="$(MISE_TRUSTED_CONFIG_PATHS="$PWD${MISE_TRUSTED_CONFIG_PATHS:+:$MISE_TRUSTED_CONFIG_PATHS}" \
+      mise bin-paths "$tool" </dev/null)" || return 1
+    found=""
+    while IFS= read -r dir; do
+      [[ -z "$dir" ]] || dirs+="$dir:"
+      [[ -z "$dir" || ! -x "$dir/$tool" ]] || found=1
+    done <<<"$listed"
+    [[ -n "$found" ]] || {
+      echo "✗ $tool is not installed at the version .mise.toml and mise.lock pin for $PWD. Fix: bash scripts/setup-agent-environment.sh" >&2
+      return 1
+    }
+  done
+  export PATH="$dirs$PATH"
 }

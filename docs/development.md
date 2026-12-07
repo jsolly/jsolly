@@ -34,11 +34,13 @@ that the gate ran. No setup command deploys the application or infrastructure.
 
 `.mise.toml` and `mise.lock` pin Node, uv, gitleaks and OSV-Scanner. Setup runs
 `mise install --locked`. The hooks and `gate/run.sh` call `gate_use_mise_tools`
-in `gate/gate-lib.sh`: it fails, naming setup as the fix, when mise is not on
-PATH or a tool they need is not installed at its `mise.lock` version, then puts
-the install directories first on PATH (`mise env`), so test fixtures in other
-directories run the same versions. Interactive shells get the tools from mise's
-shims or activation.
+in `gate/gate-lib.sh`: it puts each named tool's install directory
+(`mise bin-paths`) first on PATH, so test fixtures in other directories run the
+same versions. It fails, naming setup as the fix, when mise is not on PATH or
+the tree's `.mise.toml` does not pin a named tool installed at its `mise.lock`
+version; it never falls back to another copy on PATH. It trusts the gated
+tree's `.mise.toml` for those calls, so a new linked worktree needs no
+`mise trust`. Interactive shells get the tools from mise's shims or activation.
 
 CI and Security install the same pins with `jdx/mise-action`,
 `add_shims_to_path: false` and `cache: false`; the action puts each tool's
@@ -51,7 +53,9 @@ file), so no job that runs mise-action has a write scope or `id-token: write`.
 The CI job's range secrets scan downloads gitleaks only from the official
 release URL of the `mise.lock` version and checks the archive against the
 `mise.lock` checksum before it installs the binary;
-`tests/ci-secrets-scan.test.ts` checks that it reads both from `mise.lock`.
+`tests/ci-secrets-scan.test.ts` checks that it reads both from `mise.lock`, and
+that every mise-action step runs uncached without shims and is followed by the
+token clear.
 
 ## Commit checks and the full gate
 

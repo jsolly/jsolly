@@ -3,7 +3,7 @@
 # The repository's checks, in two phases, with the mise.lock tools first on PATH.
 #   bash gate/run.sh commit   the fast checks; .git-hooks/pre-commit runs them after its staged scans
 #   bash gate/run.sh full     npm run gate (/ship before a push, and CI): the fast checks, then the slow
-#                             suites. Every step runs in CI; none runs twice.
+#                             suites. Every step runs in CI, and no step runs twice in one run.
 set -euo pipefail
 here="${BASH_SOURCE[0]}"
 [[ "$here" == */* ]] || here="./$here"

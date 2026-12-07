@@ -48,8 +48,9 @@ def git(root, *args):
 def repo(tmp_path):
     root = tmp_path / 'repo'
     root.mkdir()
+    # .mise.toml and mise.lock let the hooks find gitleaks at the pinned version, as in a real clone.
     for name in ['.git-hooks/pre-commit', '.git-hooks/pre-push', 'gate/gate-lib.sh', 'gate/security-scan.py',
-                 'scripts/repo-python.sh', 'scripts/setup-agent-environment.sh']:
+                 'scripts/repo-python.sh', 'scripts/setup-agent-environment.sh', '.mise.toml', 'mise.lock']:
         target = root / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, target)

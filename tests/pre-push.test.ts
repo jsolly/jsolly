@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
@@ -11,7 +11,11 @@ const TOKEN = ['ghp', createHash('sha256').update('push policy fixture').digest(
 const fixtures: string[] = [];
 afterAll(() => { for (const path of fixtures) rmSync(path, { recursive: true, force: true }); });
 
-const BUNDLE = ['.git-hooks/pre-push', 'gate/gate-lib.sh'];
+// .mise.toml and mise.lock let the hook find gitleaks at the pinned version, as in a real clone.
+const BUNDLE = ['.git-hooks/pre-push', 'gate/gate-lib.sh', '.mise.toml', 'mise.lock'];
+// The fixture HOME is empty, so point mise at the installs this checkout already has.
+const MISE_DATA_DIR = process.env['MISE_DATA_DIR']
+  ?? join(process.env['XDG_DATA_HOME'] ?? join(homedir(), '.local', 'share'), 'mise');
 const BASE_ENV = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !key.startsWith('GIT_') && !key.startsWith('PYTHON')));
 
@@ -24,6 +28,7 @@ function fixture() {
     ...BASE_ENV, HOME: home, TMPDIR: join(root, 'tmp'),
     XDG_CACHE_HOME: join(home, 'cache'), XDG_CONFIG_HOME: join(home, 'config'),
     XDG_STATE_HOME: join(home, 'state'), XDG_DATA_HOME: join(home, 'data'),
+    MISE_DATA_DIR,
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
     GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
@@ -91,5 +96,12 @@ describe('tracked gitleaks-only pre-push', () => {
     f.git('switch', '-q', '--detach', clean);
     const r = f.push(ref(clean, f.base) + ref(leak, f.base));
     expect(r.status, r.out).not.toBe(0); expect(r.out).not.toContain(TOKEN);
+  });
+  it('refuses, rather than using another gitleaks on PATH, when the tree pins none', () => {
+    const f = fixture(); const tip = f.commit('clean\n');
+    rmSync(join(f.repo, '.mise.toml'));
+    const r = f.push(ref(tip, f.base)); expect(r.status, r.out).not.toBe(0);
+    expect(r.out).toContain('✗ gitleaks is not installed at the version .mise.toml and mise.lock pin');
+    expect(r.out).not.toContain('no leaks found');
   });
 });
