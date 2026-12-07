@@ -1,8 +1,6 @@
-"""Exercise outgoing Git objects and Cursor scans, including bypassed commits."""
+"""Exercise outgoing Git objects, including bypassed commits, and the CI scanner phases."""
 import hashlib
 import importlib.util
-import io
-import json
 import os
 from pathlib import Path
 import shutil
@@ -33,24 +31,6 @@ def isolated_git_environment(monkeypatch):
         monkeypatch.setenv(key, value)
 
 
-def pinned_dir(tool):
-    """The install directory setup's pinned-tools record names for this checkout's `tool`."""
-    result = subprocess.run(
-        ['bash', '-c', 'source gate/gate-lib.sh && ROOT="$PWD" gate_use_pinned_tools "$1" && type -P "$1"', 'pinned', tool],
-        cwd=ROOT, text=True, capture_output=True)
-    assert result.returncode == 0, 'No pinned ' + tool + '; run repository setup: ' + result.stderr
-    return str(Path(result.stdout.strip()).parent)
-
-
-def record_pinned_tools(root, *dirs):
-    """Write setup's pinned-tools record for the fixture checkout's .mise.toml and mise.lock."""
-    digest = hashlib.sha256((root / '.mise.toml').read_bytes() + (root / 'mise.lock').read_bytes()).hexdigest()
-    record = root / '.git' / 'pinned-tools' / digest
-    record.parent.mkdir(exist_ok=True)
-    record.write_text(''.join(d + '\n' for d in dirs))
-    record.chmod(0o600)
-
-
 def git(root, *args):
     root = root.resolve()
     if args[0] != 'init':
@@ -68,14 +48,13 @@ def git(root, *args):
 def repo(tmp_path):
     root = tmp_path / 'repo'
     root.mkdir()
+    # .mise.toml and mise.lock let the hooks find gitleaks at the pinned version, as in a real clone.
     for name in ['.git-hooks/pre-commit', '.git-hooks/pre-push', 'gate/gate-lib.sh', 'gate/security-scan.py',
                  'scripts/repo-python.sh', 'scripts/setup-agent-environment.sh', '.mise.toml', 'mise.lock']:
         target = root / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, target)
     git(root, 'init', '-q', '-b', 'main')
-    # The hooks and the Cursor scan take gitleaks from setup's record, as in any clone.
-    record_pinned_tools(root, pinned_dir('gitleaks'))
     (root / 'safe.txt').write_text('safe baseline\n')
     git(root, 'add', '.')
     git(root, 'commit', '-qm', 'baseline')
@@ -149,38 +128,15 @@ def test_pre_push_refuses_malformed_input(repo, tmp_path, line):
     assert 'Malformed pre-push input' in result.stderr
 
 
-def test_cursor_scans_staged_and_working_files_independently(repo, tmp_path, monkeypatch):
-    (repo / 'safe.txt').write_text('staged-secret')
-    git(repo, 'add', '.')
-    (repo / 'safe.txt').write_text('safe working copy')
-    (repo / 'untracked.txt').write_text('untracked-secret')
-    captures = []
-
-    def capture(tree, *args):
-        captures.append({p.name: p.read_text() for p in tree.rglob('*') if p.is_file()})
-
-    monkeypatch.setattr(scan, 'secrets', capture)
-    scan.cursor(repo, {'command': 'git commit'})
-    assert captures[0]['safe.txt'] == 'safe working copy'
-    assert captures[0]['untracked.txt'] == 'untracked-secret'
-    assert captures[1]['safe.txt'] == 'staged-secret'
-
-
-def test_cursor_refuses_symlink_escape(repo, tmp_path):
+def test_ci_scans_a_copy_of_the_working_tree_without_escaping_it(repo, tmp_path):
+    (repo / 'safe.txt').write_text('working copy')
+    (repo / 'untracked.txt').write_text('untracked')
+    scan.working_tree(repo, tmp_path / 'scan')
+    assert (tmp_path / 'scan/safe.txt').read_text() == 'working copy'
+    assert (tmp_path / 'scan/untracked.txt').read_text() == 'untracked'
     (repo / 'link').symlink_to(tmp_path)
     with pytest.raises(ValueError, match='Unsafe path'):
-        scan.working_tree(repo, tmp_path / 'scan')
-
-
-def test_cursor_cli_returns_deny_on_real_secret_and_malformed_input(repo):
-    commit_secret(repo)
-    for payload in [json.dumps({'command': 'git push'}), '{broken']:
-        result = subprocess.run([sys.executable, '-I', str(ROOT / 'gate/security-scan.py'),
-                                 'cursor', '--root', str(repo)], input=payload,
-                                text=True, capture_output=True)
-        assert result.returncode != 0
-        assert json.loads(result.stdout)['permission'] == 'deny'
-        assert secret() not in result.stdout + result.stderr
+        scan.working_tree(repo, tmp_path / 'scan-again')
 
 
 def test_dependency_scanner_cannot_use_repository_ignore_config(repo, monkeypatch):
@@ -222,7 +178,7 @@ def test_stale_tracking_ref_cannot_exclude_a_new_branch_secret(repo, tmp_path):
     assert 'leaks found' in result.stderr
 
 
-def test_branch_gitleaks_policies_cannot_suppress_push_or_cursor(repo, tmp_path):
+def test_branch_gitleaks_policies_cannot_suppress_push(repo, tmp_path):
     baseline = git(repo, 'rev-parse', 'HEAD')
     head = commit_secret(repo)
     (repo / '.gitleaks.toml').write_text('[extend]\nuseDefault = true\n[allowlist]\npaths = [".*"]\n')
@@ -232,11 +188,6 @@ def test_branch_gitleaks_policies_cannot_suppress_push_or_cursor(repo, tmp_path)
     pushed = prepush(repo, tmp_path, f'refs/heads/main {head} refs/heads/main {baseline}\n')
     assert pushed.returncode != 0
     assert 'leaks found' in pushed.stderr
-    cursor = subprocess.run([sys.executable, '-I', str(ROOT / 'gate/security-scan.py'),
-                             'cursor', '--root', str(repo)],
-                            input=json.dumps({'command': 'git push'}), text=True, capture_output=True)
-    assert cursor.returncode != 0
-    assert json.loads(cursor.stdout)['permission'] == 'deny'
     (repo / '.gitleaksignore').write_text(f'{head}:credential.txt:github-pat:1\n')
     ignored = prepush(repo, tmp_path, f'refs/heads/main {head} refs/heads/main {baseline}\n')
     assert ignored.returncode != 0
@@ -245,7 +196,6 @@ def test_branch_gitleaks_policies_cannot_suppress_push_or_cursor(repo, tmp_path)
 
 def test_ci_never_probes_or_skips(repo, monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['security-scan.py', 'ci', '--root', str(repo)])
-    monkeypatch.setattr(scan, 'use_pinned_tools', lambda root, *tools: None)
     calls = []
     monkeypatch.setattr(scan, 'structural', lambda root: calls.append('workflow'))
     monkeypatch.setattr(scan, 'source', lambda root: calls.append('source'))
@@ -257,7 +207,6 @@ def test_ci_never_probes_or_skips(repo, monkeypatch):
 def test_ci_attempts_dependency_scan_after_source_failure(repo, monkeypatch):
     calls = []
     monkeypatch.setattr(sys, 'argv', ['security-scan.py', 'ci', '--root', str(repo)])
-    monkeypatch.setattr(scan, 'use_pinned_tools', lambda root, *tools: None)
     monkeypatch.setattr(scan, 'structural', lambda root: calls.append('workflow'))
 
     def failed_source(root):
@@ -279,7 +228,7 @@ def test_fixture_execution_cannot_mutate_an_inherited_outer_index(repo, tmp_path
         [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider',
          '--basetemp', str(tmp_path / 'child-fixtures'),
          str(Path(__file__).resolve()) + '::test_actual_pre_push_refuses_secret_committed_with_hooks_bypassed',
-         str(Path(__file__).resolve()) + '::test_cursor_scans_staged_and_working_files_independently'],
+         str(Path(__file__).resolve()) + '::test_ci_scans_a_copy_of_the_working_tree_without_escaping_it'],
         cwd=repo, env=poisoned, text=True, capture_output=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
     assert outer_index.read_bytes() == before
@@ -296,71 +245,6 @@ def test_native_push_runs_the_tracked_pre_push(repo, tmp_path):
     assert result.returncode != 0, result.stdout + result.stderr
     assert 'leaks found' in result.stderr
     assert secret() not in result.stdout + result.stderr
-
-
-def test_pre_push_takes_gitleaks_only_from_the_pinned_tools_record(repo, tmp_path):
-    baseline = git(repo, 'rev-parse', 'HEAD')
-    head = commit_secret(repo)
-    # Changed pins have no record yet: the hook refuses before any scan, even with a gitleaks on PATH.
-    with (repo / 'mise.lock').open('a') as lock:
-        lock.write('# changed pins\n')
-    result = prepush(repo, tmp_path, f'refs/heads/main {head} refs/heads/main {baseline}\n')
-    assert result.returncode != 0
-    assert 'no record for the current .mise.toml and mise.lock' in result.stderr
-    assert 'leaks found' not in result.stderr
-
-
-@pytest.mark.parametrize('phase, tools', [
-    ('cursor', ('gitleaks',)), ('commit', ('uv',)), ('ci', ('uv', 'osv-scanner'))])
-def test_each_phase_puts_its_pinned_tools_on_path_before_any_scan(repo, monkeypatch, phase, tools):
-    # Removing a phase's use_pinned_tools call fails here: each phase must require exactly its
-    # pinned tools from setup's record before it runs a scanner.
-    calls = []
-    monkeypatch.setattr(scan, 'use_pinned_tools', lambda root, *names: calls.append((root, names)))
-    for name in ('cursor', 'structural', 'source', 'dependency_scan'):
-        monkeypatch.setattr(scan, name, lambda *args, name=name: calls.append(name))
-    monkeypatch.setattr(sys, 'stdin', io.StringIO('{"command": "git status"}'))
-    monkeypatch.setattr(sys, 'argv', ['security-scan.py', phase, '--root', str(repo)])
-    assert scan.main() == 0
-    assert calls[0] == (repo, tools)
-    assert len(calls) > 1 and all(isinstance(call, str) for call in calls[1:])
-
-
-def test_a_refused_pinned_tool_stops_the_phase_before_any_scan(repo, monkeypatch):
-    def refused(root, *tools):
-        raise ValueError('Pinned uv unavailable')
-
-    monkeypatch.setattr(scan, 'use_pinned_tools', refused)
-    ran = []
-    monkeypatch.setattr(scan, 'structural', lambda root: ran.append('structural'))
-    monkeypatch.setattr(sys, 'argv', ['security-scan.py', 'commit', '--root', str(repo)])
-    assert scan.main() == 1
-    assert ran == []
-
-
-def test_pinned_tools_come_only_from_the_record_never_from_mise(tmp_path, monkeypatch):
-    # The real library refuses a checkout with no pinned-tools record, and a mise that would
-    # answer is never asked.
-    root = tmp_path / 'checkout'
-    root.mkdir()
-    git(root, 'init', '-q', '-b', 'main')
-    tools = tmp_path / 'tools'
-    tools.mkdir()
-    asked = tmp_path / 'mise-asked'
-    (tools / 'mise').write_text(f'#!/bin/sh\ntouch {asked}\nexit 0\n')
-    (tools / 'mise').chmod(0o755)
-    (root / '.mise.toml').write_text('[tools]\nuv = "0.12.22"\n')
-    (root / 'mise.lock').write_text('[[tools.uv]]\nversion = "0.12.22"\n')
-    path = str(tools) + os.pathsep + os.defpath
-    monkeypatch.setenv('PATH', path)
-    with pytest.raises(ValueError, match='Pinned uv unavailable'):
-        scan.use_pinned_tools(root, 'uv')
-    assert os.environ['PATH'] == path
-    monkeypatch.setattr(scan.shutil, 'which', lambda name: None)
-    with pytest.raises(ValueError, match='call use_pinned_tools'):
-        scan.binary('uvx')
-    assert not asked.exists()
-    assert scan.LIBRARY == ROOT / 'gate/gate-lib.sh'
 
 
 def test_mise_lock_records_no_slsa_provenance_for_osv_scanner():

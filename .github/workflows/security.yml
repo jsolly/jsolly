@@ -44,7 +44,5 @@ jobs:
       # a job that runs it a write scope or id-token: write.
       - name: Clear mise's GitHub token
         run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
-      - name: Pinned tools resolve to their install directories
-        run: bash scripts/check-mise-installs.sh uv osv-scanner
       - name: Workflow, source and dependency scans
         run: python3 -I gate/security-scan.py ci

@@ -1,7 +1,7 @@
 # Repository security checks
 
-The repository retains staged gitleaks and the complete pre-commit quality gate.
-Zizmor checks workflow security before commits. Git runs the tracked
+Pre-commit runs staged gitleaks and the fast checks, zizmor's workflow security
+check among them ([commit checks](development.md#commit-checks-and-the-full-gate)). Git runs the tracked
 `.git-hooks/pre-commit` and `.git-hooks/pre-push` from each checkout
 ([Git hooks](development.md#git-hooks)).
 
@@ -28,28 +28,19 @@ The same Semgrep and OSV checks run in `Security / security` on PRs and main,
 with Dependabot validation deferred until an authorized `ow-ci` label event,
 matching the existing CI policy. Every later bot update needs a fresh kick.
 
-The existing `CI / ci` job still owns the gitleaks history scan, before any
-repository code runs. It is extended with SHA-pinned Actions and disabled
-persisted checkout credentials. The Security job also uses SHA-pinned Actions,
+The existing `CI / ci` job owns the one CI gitleaks scan, of the history the
+change adds, before any repository code runs. It is extended with SHA-pinned
+Actions and disabled persisted checkout credentials. The Security job also uses SHA-pinned Actions,
 read-only repository permission, and no AWS credentials. No duplicate CI
 gitleaks job is added. A failed security job blocks only when GitHub rulesets
 require it; committing a workflow does not establish that setting.
-
-Cursor's native `.cursor/hooks.json` registers a `beforeShellExecution` gate
-with `failClosed: true`. It scans tracked and unignored working files plus staged
-blobs independently, so a safe working copy cannot conceal a staged secret.
-Symlink escapes, invalid input, missing scanners and nonzero scanner exits deny
-execution. This is a development guard, not a sandbox against arbitrary shell
-code, deliberate hook bypass, or secrets in ignored files and environment
-variables. Native Cursor execution needs separate verification in Cursor.
 
 ## Installation and verification
 
 After review and merge, run the existing
 `bash scripts/setup-agent-environment.sh`. Setup points Git at the tracked
-hooks and installs the `mise.lock` gitleaks, uv and OSV, and records their install
-directories; the hooks and `gate/security-scan.py` run them from that record
-([pinned tools](development.md#pinned-tools)), never through mise. Python scanner versions are pinned
+hooks and installs the `mise.lock` gitleaks, uv and OSV
+([pinned tools](development.md#pinned-tools)). Python scanner versions are pinned
 in the trusted runner and resolved through uvx when invoked. Network access is
 needed for initial tool resolution, Semgrep rules and OSV advisory queries.
 Unavailable tools fail the relevant check. Semgrep and OSV service failures fail CI.
@@ -57,12 +48,11 @@ Unavailable tools fail the relevant check. Semgrep and OSV service failures fail
 Run `npm run gate` for the complete local gate and regression tests.
 Run `python3 -I gate/security-scan.py ci` for Semgrep, OSV and zizmor.
 Gitleaks history scanning remains in CI, and local outgoing scans run on push.
-The existing Python suites retain real Git/gitleaks, malformed-input,
-Cursor, and staged/worktree coverage. New Vitest tests run the tracked
+The existing Python suites retain real Git/gitleaks, malformed-input and
+staged coverage. New Vitest tests run the tracked
 pre-push hook with failing network-tool stand-ins, covering clean updated/new tips,
 removed secrets, advertised-history exclusion, and multiple supplied refs.
 `npm test` runs those tests; `npm run check:ts` checks their strict TypeScript.
-Protocol tests do not prove native Cursor installation.
 
 This profile repository has no CFN or CDK. cfn-lint, cdk-nag and Checkov on
 `cdk.out` do not apply. Dependabot covers npm and GitHub Actions with a seven-day

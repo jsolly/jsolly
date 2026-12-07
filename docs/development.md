@@ -10,17 +10,17 @@ fresh Linux setup provisions a pinned, checksum-verified public mise binary in
 `/usr/local/bin`, using noninteractive sudo only when needed. The repository's `.mise.toml`
 owns its tool pins, Node included; `mise.lock` records each tool's download URL and checksum per
 platform so installs need no GitHub API lookup. Setup runs `mise install --locked`, and `.mise.toml` sets `locked = true`, so a tool missing from `mise.lock` fails with "is not in the lockfile" instead of falling back to that lookup, which proxied cloud sessions refuse. Locked installs work only on the platforms in `lockfile_platforms` in `.mise.toml`; to add a host platform, add it there and rerun `mise lock`. mise also applies locked mode to your global tools when setup runs `mise install --locked` here, so any global tool not recorded in your own `~/.config/mise/mise.lock` fails it, installed or not; add `locked_scopes = ["project"]` under `[settings]` in your own `~/.config/mise/config.toml` to keep it to project tools. To bump a pin, edit `.mise.toml`, run `mise lock` and
-commit both files. After `mise lock` and before committing, delete the `provenance.slsa` subtables under `tools.osv-scanner` in `mise.lock`: its Aqua registry entry names no signer, so mise refuses to install from them (seen with mise 2026.9.16 and 2026.10.14). Checksums and URLs still pin the download, and `scripts/test-security-scan.py` fails the gate if the subtables return. Recheck the registry on each osv-scanner bump; if it now names a signer, keep the subtables and remove `test_mise_lock_records_no_slsa_provenance_for_osv_scanner`. A gitleaks bump also changes `GATE_GITLEAKS_VERSION` and the release binary hashes in `gate/gate-lib.sh`. On a reviewed fresh `origin/main` checkout run:
+commit both files. After `mise lock` and before committing, delete the `provenance.slsa` subtables under `tools.osv-scanner` in `mise.lock`: its Aqua registry entry names no signer, so mise refuses to install from them (seen with mise 2026.9.16 and 2026.10.14). Checksums and URLs still pin the download, and `scripts/test-security-scan.py` fails the gate if the subtables return. Recheck the registry on each osv-scanner bump; if it now names a signer, keep the subtables and remove `test_mise_lock_records_no_slsa_provenance_for_osv_scanner`. On a reviewed fresh `origin/main` checkout run:
 
 ```bash
 bash scripts/setup-agent-environment.sh
 ```
 
-Setup installs repo-owned hooks outside the working tree, provisions the pinned
-tools and lockfile dependencies, and installs pinned Chromium when this repo uses
-Playwright. It ends by printing one `export PATH=…` line that puts the
-[pinned tools](#pinned-tools) first. Run it in each new shell; setup also
-appends it to `$CLAUDE_ENV_FILE` when that is set. Then run the full gate:
+Setup points Git at the tracked hooks, provisions the [pinned tools](#pinned-tools)
+and lockfile dependencies, and installs pinned Chromium when this repo uses
+Playwright. It ends by printing the line that puts mise's shims on PATH. Run it in
+each new shell, or activate mise in your shell profile; setup also appends it to
+`$CLAUDE_ENV_FILE` when that is set. Then run the full gate:
 
 ```bash
 npm run gate
@@ -32,37 +32,15 @@ that the gate ran. No setup command deploys the application or infrastructure.
 
 ## Pinned tools
 
-`.mise.toml` and `mise.lock` pin Node, uv, gitleaks and OSV-Scanner. mise runs
-only during repository setup. Every mise command that loads a config, a shim
-included, writes `$MISE_STATE_DIR/tracked-configs`. Review fingerprints read that
-state, so nothing after setup calls mise.
-
-Setup runs `mise install --locked`, then asks `mise bin-paths` for each tool's
-install directory. It checks that each directory holds the tool at its locked
-version, and checks gitleaks against its pinned SHA-256 before it runs. It
-writes the directories, one per line, to `<git common dir>/pinned-tools/<digest>`.
-The digest is the SHA-256 of `.mise.toml` followed by `mise.lock`. Every
-worktree of the clone shares the record, and a pin change needs setup again.
-Setup then checks the record as the gate will: with the recorded directories
-first on PATH, every recorded tool must resolve inside them at its `mise.lock`
-version. It removes a record the gate would refuse and fails.
-
-The pre-commit gate, the pre-push gitleaks scan and the security scanner's
-phases call `gate_use_pinned_tools` in `gate/gate-lib.sh`. The npm scripts that
-run uv run `bash gate/run-pinned.sh uv -- <command>`. Both put the recorded
-directories first on PATH and stop, naming the fix, when:
-
-1. PATH holds a shims directory. Remove it from PATH. A shims directory is a
-   `…/mise/shims` path, with any repeated or trailing slashes, or one reached
-   through a link, `.` or `..`, or mise's own shims directory
-   (`$MISE_DATA_DIR/shims`, else under `$XDG_DATA_HOME` or `~/.local/share`)
-   under any name. An entry that starts with `~` is refused too: only Bash
-   expands it, so it cannot be checked. Write it as an absolute path. Setup
-   checks this before it runs anything from PATH, git included.
-2. No record matches the current pins. Run setup.
-3. The record names a shims directory, or a tool resolves outside the recorded
-   directories. Run setup.
-4. A tool reports a version other than the one `mise.lock` pins. Run setup.
+`.mise.toml` and `mise.lock` pin Node, uv, gitleaks and OSV-Scanner. Setup runs
+`mise install --locked`. The hooks and `gate/run.sh` call `gate_use_mise_tools`
+in `gate/gate-lib.sh`: it puts each named tool's install directory
+(`mise bin-paths`) first on PATH, so test fixtures in other directories run the
+same versions. It fails, naming setup as the fix, when mise is not on PATH or
+the tree's `.mise.toml` does not pin a named tool installed at its `mise.lock`
+version; it never falls back to another copy on PATH. It trusts the gated
+tree's `.mise.toml` for those calls, so a new linked worktree needs no
+`mise trust`. Interactive shells get the tools from mise's shims or activation.
 
 CI and Security install the same pins with `jdx/mise-action`,
 `add_shims_to_path: false` and `cache: false`; the action puts each tool's
@@ -72,17 +50,23 @@ defaults to false, so the token stays in the action's own process), before any
 later step runs repository scripts. mise-action itself evaluates the checked-out
 `.mise.toml` while the job token is in that process (on a fork PR, the fork's
 file), so no job that runs mise-action has a write scope or `id-token: write`.
-The step after that runs `scripts/check-mise-installs.sh` with the same tools.
-It fails the job unless each tool is installed in its own directory under mise's
-installs directory at its `mise.lock` version. It then records those directories
-as setup does, with the same check, and fails unless each command then resolves
-in its own install directory, so `npm run gate` and the scans run them through
-`gate_use_pinned_tools` like any clone. The CI job's range secrets scan
-downloads gitleaks only from the official release URL of the `mise.lock`
-version, checks the archive against the `mise.lock` checksum and installs the
-binary only when it matches `GATE_GITLEAKS_BIN_SHA256_LINUX_ARM64` in
-`gate/gate-lib.sh`. `tests/no-runtime-mise.test.ts` fails when tracked text
-outside setup names mise, and checks those workflow steps.
+The CI job's range secrets scan downloads gitleaks only from the official
+release URL of the `mise.lock` version and checks the archive against the
+`mise.lock` checksum before it installs the binary;
+`tests/ci-secrets-scan.test.ts` checks that it reads both from `mise.lock`, and
+that every mise-action step runs uncached without shims and is followed by the
+token clear.
+
+## Commit checks and the full gate
+
+`gate/run.sh` holds the checks. `.git-hooks/pre-commit` runs the staged gitleaks
+scan, lints Markdown when the commit stages some, then runs `gate/run.sh commit`:
+the Bash floor, zizmor, actionlint with ShellCheck and the TypeScript check, a few
+seconds in all. A docs-only commit stops after the Markdown lint
+(`FLEET_DOC_FAST=0 git commit` runs the checks anyway). `npm run gate` runs
+`gate/run.sh full`: the same checks over the whole tree, then the Markdown lint,
+Vitest and the Python suites. `/ship` runs it before a push and CI runs it on
+every change, so every step runs in CI.
 
 ## Git hooks
 
@@ -95,8 +79,7 @@ writes the primary's value, made absolute, into each linked worktree
 (anthropics/claude-code#88747); `gate_enter_committing_tree` then hands over to the
 committing tree's own hook of the same name, so a commit always gates the tree it
 commits. A change to a hook or `gate/gate-lib.sh` takes effect on the next
-commit, with nothing to approve or reinstall. Cursor's `.cursor/hooks.json` runs
-the checkout's own `gate/security-scan.py cursor` directly.
+commit, with nothing to approve or reinstall.
 
 Never check out or execute third-party/fork PR code in a trusted clone; review its
 diff through GitHub. Do not run its npm lifecycle or setup scripts. Use a separate
@@ -147,8 +130,8 @@ Repository instructions and access rules are maintained here. Personal home
 configuration and optional global skills remain separate and are not installed,
 removed or overwritten by repo setup.
 
-See [repository security checks](security-scanning.md) for local scanning, the
-Cursor gate, CI coverage and remaining human installation steps.
+See [repository security checks](security-scanning.md) for local scanning, CI
+coverage and remaining human installation steps.
 
 ## TypeScript push-policy tests
 
@@ -156,7 +139,7 @@ Cursor gate, CI coverage and remaining human installation steps.
 fixtures. Network-tool stand-ins fail if the hook attempts Semgrep, OSV, or a
 reachability probe. The suite also verifies real gitleaks history and redaction.
 `npm run check:ts` uses `config/typescript/tooling.json` for strict checking.
-Both commands run in the complete local and CI gate. The existing Python and
+The TypeScript check runs on each commit and in the full gate; Vitest runs in the full gate. The existing Python and
 math compatibility tests remain in that gate.
 
 ## Python tests
@@ -174,8 +157,8 @@ for the whole repository. No runtime or test file within the README slice is
 excluded.
 
 Run `npm run test:python` for the repository setup, committing-tree, bootstrap and
-README link-checker and README contract regressions. The gate uses the same pytest 9.0.2 runner through the
-pinned uv's uvx (`gate/run-pinned.sh`).
+README link-checker and README contract regressions. The full gate uses the same pytest 9.0.2 runner through the
+pinned uv's uvx.
 The existing TestCase assertions, cleanup and subtests remain intact under
 pytest. Direct unittest runner entrypoints have been retired.
 

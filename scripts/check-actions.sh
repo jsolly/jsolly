@@ -9,8 +9,8 @@
 # caller's SHELLCHECK_OPTS is dropped.
 #
 # This repository owns this helper at scripts/check-actions.sh. package.json
-# selects it with check:actions, .git-hooks/pre-commit runs that command, and CI
-# reaches it through the complete gate (npm run gate). No npm dependency.
+# selects it with check:actions, gate/run.sh runs that command on each commit and
+# in the full gate (npm run gate), which CI runs. No npm dependency.
 set -euo pipefail
 unset SHELLCHECK_OPTS
 

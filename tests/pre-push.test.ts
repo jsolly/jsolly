@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
@@ -11,17 +11,13 @@ const TOKEN = ['ghp', createHash('sha256').update('push policy fixture').digest(
 const fixtures: string[] = [];
 afterAll(() => { for (const path of fixtures) rmSync(path, { recursive: true, force: true }); });
 
-const BUNDLE = ['.git-hooks/pre-push', 'gate/gate-lib.sh'];
+// .mise.toml and mise.lock let the hook find gitleaks at the pinned version, as in a real clone.
+const BUNDLE = ['.git-hooks/pre-push', 'gate/gate-lib.sh', '.mise.toml', 'mise.lock'];
+// The fixture HOME is empty, so point mise at the installs this checkout already has.
+const MISE_DATA_DIR = process.env['MISE_DATA_DIR']
+  ?? join(process.env['XDG_DATA_HOME'] ?? join(homedir(), '.local', 'share'), 'mise');
 const BASE_ENV = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !key.startsWith('GIT_') && !key.startsWith('PYTHON')));
-/** The directory of this checkout's pinned gitleaks, as setup's pinned-tools record names it. */
-const GITLEAKS_DIR = (() => {
-  const r = spawnSync('bash', ['-c', 'source gate/gate-lib.sh && ROOT="$PWD" gate_use_pinned_tools gitleaks 2>/dev/null && type -P gitleaks'], {
-    cwd: SOURCE, env: BASE_ENV, encoding: 'utf8',
-  });
-  if (r.status !== 0) throw new Error(`No pinned gitleaks; run repository setup: ${r.stderr}`);
-  return dirname(r.stdout.trim());
-})();
 
 function fixture() {
   const root = mkdtempSync(join(tmpdir(), 'jsolly-push-policy-'));
@@ -32,6 +28,7 @@ function fixture() {
     ...BASE_ENV, HOME: home, TMPDIR: join(root, 'tmp'),
     XDG_CACHE_HOME: join(home, 'cache'), XDG_CONFIG_HOME: join(home, 'config'),
     XDG_STATE_HOME: join(home, 'state'), XDG_DATA_HOME: join(home, 'data'),
+    MISE_DATA_DIR,
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
     GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
@@ -41,15 +38,11 @@ function fixture() {
     if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
     return r.stdout.trim();
   }
-  for (const path of [...BUNDLE, '.mise.toml', 'mise.lock']) {
+  for (const path of BUNDLE) {
     const target = join(repo, path); mkdirSync(dirname(target), { recursive: true });
     cpSync(join(SOURCE, path), target);
   }
   git('init', '-q', '-b', 'main');
-  // Setup's record for these pins: the hook takes gitleaks from it, never from PATH or the version manager.
-  const pins = Buffer.concat([readFileSync(join(repo, '.mise.toml')), readFileSync(join(repo, 'mise.lock'))]);
-  const record = join(repo, '.git/pinned-tools', createHash('sha256').update(pins).digest('hex'));
-  mkdirSync(dirname(record)); writeFileSync(record, `${GITLEAKS_DIR}\n`, { mode: 0o600 });
   git('config', 'maintenance.auto', 'false');
   function commit(text: string) {
     writeFileSync(join(repo, 'safe.txt'), text); git('add', '-A'); git('commit', '-qm', 'fixture');
@@ -58,8 +51,7 @@ function fixture() {
   const base = commit('baseline\n'); git('update-ref', 'refs/remotes/origin/main', base);
   const hook = join(repo, '.git-hooks/pre-push');
   const log = join(root, 'network-tools.log'); writeFileSync(log, '');
-  // A gitleaks first on PATH must never run either: the record's comes first.
-  for (const name of ['uv', 'uvx', 'semgrep', 'osv-scanner', 'curl', 'wget', 'npm', 'gitleaks', 'mise']) {
+  for (const name of ['uv', 'uvx', 'semgrep', 'osv-scanner', 'curl', 'wget', 'npm']) {
     writeFileSync(join(bin, name), `#!/usr/bin/env bash\nprintf '%s\\n' '${name}' >> "$CALL_LOG"\nexit 97\n`, { mode: 0o755 });
   }
   function push(input: string) {
@@ -99,17 +91,17 @@ describe('tracked gitleaks-only pre-push', () => {
     const f = fixture(); const old = f.commit(TOKEN); const tip = f.commit('removed\n');
     const r = f.push(ref(tip, old)); expect(r.status, r.out).toBe(0);
   });
-  it('refuses before scanning when the pins changed since setup recorded the tools', () => {
-    const f = fixture(); const tip = f.commit('clean update\n');
-    writeFileSync(join(f.repo, 'mise.lock'), `${readFileSync(join(f.repo, 'mise.lock'), 'utf8')}# changed pins\n`);
-    const r = f.push(ref(tip, f.base)); expect(r.status, r.out).not.toBe(0);
-    expect(r.out).toContain('no record for the current .mise.toml and mise.lock');
-    expect(r.out).not.toContain('no leaks found');
-  });
   it('checks every supplied ref, including a non-HEAD tip', () => {
     const f = fixture(); const clean = f.commit('clean\n'); const leak = f.commit(TOKEN);
     f.git('switch', '-q', '--detach', clean);
     const r = f.push(ref(clean, f.base) + ref(leak, f.base));
     expect(r.status, r.out).not.toBe(0); expect(r.out).not.toContain(TOKEN);
+  });
+  it('refuses, rather than using another gitleaks on PATH, when the tree pins none', () => {
+    const f = fixture(); const tip = f.commit('clean\n');
+    rmSync(join(f.repo, '.mise.toml'));
+    const r = f.push(ref(tip, f.base)); expect(r.status, r.out).not.toBe(0);
+    expect(r.out).toContain('✗ gitleaks is not installed at the version .mise.toml and mise.lock pin');
+    expect(r.out).not.toContain('no leaks found');
   });
 });

@@ -7,12 +7,12 @@
     "npm": ">=11.10.0"
   },
   "scripts": {
-    "gate": "FLEET_DOC_FAST=0 bash .git-hooks/pre-commit",
+    "gate": "bash gate/run.sh full",
     "check:md": "bash scripts/lint-md.sh",
     "check:actions": "bash scripts/check-actions.sh",
     "worktree:init": "npm ci",
-    "test:python": "npm run check:python && bash gate/run-pinned.sh uv -- uvx --from pytest==9.0.2 pytest -c config/python/pytest.ini",
-    "check:python": "bash gate/run-pinned.sh uv -- uvx --from mypy==2.4.1 --with pytest==9.0.2 mypy --config-file config/python/mypy.ini",
+    "test:python": "npm run check:python && uvx --from pytest==9.0.2 pytest -c config/python/pytest.ini",
+    "check:python": "uvx --from mypy==2.4.1 --with pytest==9.0.2 mypy --config-file config/python/mypy.ini",
     "test": "vitest run",
     "check:ts": "tsc --project config/typescript/tooling.json"
   },
