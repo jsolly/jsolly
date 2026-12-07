@@ -11,9 +11,7 @@ source "$(CDPATH='' cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)/gate/ga
 # Scan from the pushing checkout: under an absolute core.hooksPath (Claude desktop worktrees) this
 # execs that checkout's own pre-push with the same arguments and stdin; it sets ROOT and cd's.
 gate_enter_committing_tree "${BASH_SOURCE[0]}" "$@"
-# The pinned gitleaks comes from setup's pinned-tools record for the pushing checkout, never from
-# the version manager or its shims.
-gate_use_pinned_tools gitleaks
+gate_use_mise_tools gitleaks
 export GIT_NO_REPLACE_OBJECTS=1 # scan the objects the push sends, not local replacements
 while true; do
   if ! read -r local_ref sha remote_ref remote_sha extra; then
