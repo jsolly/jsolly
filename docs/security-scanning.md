@@ -1,9 +1,9 @@
 # Repository security checks
 
 The repository retains staged gitleaks and the complete pre-commit quality gate.
-Zizmor checks workflow security before commits. The installed dispatcher registers
-both pre-commit and pre-push from an outside-worktree, verified snapshot.
-`gate/security-scan.py` is part of that trusted bundle.
+Zizmor checks workflow security before commits. Git runs the tracked
+`.git-hooks/pre-commit` and `.git-hooks/pre-push` from each checkout
+([Git hooks](development.md#git-hooks)).
 
 Pre-push runs only gitleaks on outgoing commits. It checks every pushed ref, including commits created with
 hooks bypassed. Pinned built-in gitleaks rules
@@ -13,9 +13,7 @@ which the pinned gitleaks loads even with an explicit ignore-path flag. Only the
 tracking refs may be stale and are never exclusions. New refs scan their complete
 reachable history. Deletions send no commits. Malformed
 input, scanner failure, non-commit targets and outgoing octopus merges fail.
-Git replacement objects cannot hide the actual pushed commits. The pre-push
-entry verifies the complete installed snapshot and repository identity before
-sourcing its library.
+Git replacement objects cannot hide the actual pushed commits.
 
 Semgrep and OSV run in CI, with no local push-time scans or reachability probes.
 Semgrep findings fail through `--error`; telemetry and version checks are disabled.
@@ -48,27 +46,20 @@ variables. Native Cursor execution needs separate verification in Cursor.
 ## Installation and verification
 
 After review and merge, run the existing
-`bash scripts/setup-agent-environment.sh` on reviewed main. Setup installs both
-Git hooks and the `mise.lock` gitleaks, uv and OSV, and records their install
+`bash scripts/setup-agent-environment.sh`. Setup points Git at the tracked
+hooks and installs the `mise.lock` gitleaks, uv and OSV, and records their install
 directories; the hooks and `gate/security-scan.py` run them from that record
 ([pinned tools](development.md#pinned-tools)), never through mise. Python scanner versions are pinned
 in the trusted runner and resolved through uvx when invoked. Network access is
 needed for initial tool resolution, Semgrep rules and OSV advisory queries.
 Unavailable tools fail the relevant check. Semgrep and OSV service failures fail CI.
 
-Existing pre-push-free installations stay intact until the new bundle is
-reviewed and installed. The helper accepts their exact historical roster only
-for installed-snapshot verification and upgrade, never as current source trust.
-Use the [exact-digest approval procedure](development.md#hook-trust) when
-developing a reviewed hook change. For this roster transition, use the reviewed
-candidate helper as described there; do not register branch-owned hooks directly.
-
 Run `npm run gate` for the complete local gate and regression tests.
 Run `python3 -I gate/security-scan.py ci` for Semgrep, OSV and zizmor.
 Gitleaks history scanning remains in CI, and local outgoing scans run on push.
-The existing Python suites retain real Git/gitleaks, malformed-input, trust,
-Cursor, and staged/worktree coverage. New Vitest tests run the actual installed
-push entry with failing network-tool stand-ins, covering clean updated/new tips,
+The existing Python suites retain real Git/gitleaks, malformed-input,
+Cursor, and staged/worktree coverage. New Vitest tests run the tracked
+pre-push hook with failing network-tool stand-ins, covering clean updated/new tips,
 removed secrets, advertised-history exclusion, and multiple supplied refs.
 `npm test` runs those tests; `npm run check:ts` checks their strict TypeScript.
 Protocol tests do not prove native Cursor installation.

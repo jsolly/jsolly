@@ -142,9 +142,15 @@ source gate/gate-lib.sh
 # The gate refuses a shims directory on PATH, by name or as the same directory as mise's own; stop
 # before running anything else, hooks included.
 gate_refuse_mise_shims
-# Installation validates the complete reviewed bundle before writing hook state.
-# It runs no dependency lifecycle script. Unreviewed setup cannot upgrade hooks.
-bash scripts/repo-python.sh scripts/repo-hooks.py install --root "$root"
+# Git runs the tracked hooks from each checkout. A worktree-scoped value (Claude desktop writes the
+# primary's, made absolute) is set to the same relative path.
+git config --local core.hooksPath .git-hooks
+while IFS= read -r line; do
+  [[ "$line" == worktree\ * ]] || continue
+  worktree="${line#worktree }"
+  scoped="$(git -C "$worktree" config --show-scope --get core.hooksPath 2>/dev/null)" || continue
+  [[ "$scoped" != worktree$'\t'* ]] || git -C "$worktree" config --worktree core.hooksPath .git-hooks
+done < <(git worktree list --porcelain)
 install_public_mise
 mise trust "$root/.mise.toml"
 mise install --locked
@@ -158,7 +164,8 @@ fi
 if [[ -x node_modules/.bin/playwright ]]; then
   node_modules/.bin/playwright install chromium
 fi
-bash scripts/repo-python.sh scripts/repo-hooks.py verify --root "$root"
+hooks_path="$(git config --local --get core.hooksPath || true)"
+[[ "$hooks_path" == .git-hooks ]] || { printf '✗ core.hooksPath is %q after the installs, not .git-hooks: a lifecycle script changed it. Fix: remove that script, then rerun bash scripts/setup-agent-environment.sh\n' "$hooks_path" >&2; exit 1; }
 # Each new shell needs the pinned tools first on PATH: no shims directory, no mise call.
 # shellcheck disable=SC2016  # $PATH expands when the line runs, not here
 env_line="$(printf 'case ":$PATH:" in *":%s:"*) ;; *) export PATH="%s:$PATH" ;; esac' "$pinned_path" "$pinned_path")"

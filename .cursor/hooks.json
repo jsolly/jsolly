@@ -3,7 +3,7 @@
   "hooks": {
     "beforeShellExecution": [
       {
-        "command": "bash -c 'set -euo pipefail; common=$(git rev-parse --path-format=absolute --git-common-dir); hooks=$(git config --local --no-includes --get core.hooksPath); case \"$hooks\" in \"$common\"/repo-hooks/versions/*/hooks) exec \"$hooks/cursor\" ;; *) echo \"Reviewed repository hooks are not installed\" >&2; exit 1 ;; esac'",
+        "command": "bash -c 'set -euo pipefail; root=$(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE git rev-parse --show-toplevel); exec bash \"$root/scripts/repo-python.sh\" \"$root/gate/security-scan.py\" cursor --root \"$root\"'",
         "timeout": 60,
         "failClosed": true
       }

@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { dirname, join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 
 const SOURCE = process.cwd();
@@ -11,16 +11,7 @@ const TOKEN = ['ghp', createHash('sha256').update('push policy fixture').digest(
 const fixtures: string[] = [];
 afterAll(() => { for (const path of fixtures) rmSync(path, { recursive: true, force: true }); });
 
-function bundlePaths(): string[] {
-  const manifest: unknown = JSON.parse(readFileSync('config/agents/repository.json', 'utf8'));
-  if (!manifest || typeof manifest !== 'object' || !('files' in manifest) ||
-      !manifest.files || typeof manifest.files !== 'object') throw new Error('Invalid hook manifest');
-  return [...Object.keys(manifest.files), 'config/agents/repository.json'].map(path => {
-    if (isAbsolute(path) || path.split('/').includes('..')) throw new Error('Unsafe bundle path');
-    return path;
-  });
-}
-const BUNDLE = bundlePaths();
+const BUNDLE = ['.git-hooks/pre-push', 'gate/gate-lib.sh'];
 const BASE_ENV = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !key.startsWith('GIT_') && !key.startsWith('PYTHON')));
 /** The directory of this checkout's pinned gitleaks, as setup's pinned-tools record names it. */
@@ -60,22 +51,12 @@ function fixture() {
   const record = join(repo, '.git/pinned-tools', createHash('sha256').update(pins).digest('hex'));
   mkdirSync(dirname(record)); writeFileSync(record, `${GITLEAKS_DIR}\n`, { mode: 0o600 });
   git('config', 'maintenance.auto', 'false');
-  git('remote', 'add', 'origin', 'https://github.com/jsolly/jsolly.git');
   function commit(text: string) {
     writeFileSync(join(repo, 'safe.txt'), text); git('add', '-A'); git('commit', '-qm', 'fixture');
     return git('rev-parse', 'HEAD');
   }
   const base = commit('baseline\n'); git('update-ref', 'refs/remotes/origin/main', base);
-  const install = spawnSync('bash', ['scripts/repo-python.sh', 'scripts/repo-hooks.py', 'install'], {
-    cwd: repo, env, encoding: 'utf8',
-  });
-  if (install.status !== 0) throw new Error(install.stderr);
-  const selected = spawnSync('git', ['config', '--type=path', '--get', 'core.hooksPath'], {
-    cwd: repo, env, encoding: 'utf8',
-  });
-  if (selected.status !== 0) throw new Error(selected.stderr);
-  const hook = join(selected.stdout.trim(), 'pre-push');
-  if (!resolve(hook).startsWith(`${resolve(repo)}/.git/`)) throw new Error('Hook escaped fixture');
+  const hook = join(repo, '.git-hooks/pre-push');
   const log = join(root, 'network-tools.log'); writeFileSync(log, '');
   // A gitleaks first on PATH must never run either: the record's comes first.
   for (const name of ['uv', 'uvx', 'semgrep', 'osv-scanner', 'curl', 'wget', 'npm', 'gitleaks', 'mise']) {
@@ -93,7 +74,7 @@ function fixture() {
 }
 function ref(local: string, remote: string) { return `refs/heads/topic ${local} refs/heads/topic ${remote}\n`; }
 
-describe('installed gitleaks-only pre-push', () => {
+describe('tracked gitleaks-only pre-push', () => {
   it('accepts clean updated and new refs without network tools', () => {
     const f = fixture(); const tip = f.commit('clean update\n');
     for (const remote of [f.base, ZERO]) {
@@ -105,7 +86,7 @@ describe('installed gitleaks-only pre-push', () => {
     const f = fixture(); const leak = f.commit(TOKEN); const tip = f.commit('removed\n');
     const r = f.push(ref(tip, f.base)); expect(r.status, r.out).not.toBe(0);
     expect(r.out).toContain('leaks found'); expect(r.out).not.toContain(TOKEN);
-    // Exercise root history with log.showRoot=false through the installed dispatcher.
+    // Exercise root history with log.showRoot=false through the tracked hook.
     const orphan = f.git('commit-tree', f.git('rev-parse', `${leak}^{tree}`), '-m', 'root secret');
     const removed = f.git('commit-tree', f.git('rev-parse', `${tip}^{tree}`), '-p', orphan, '-m', 'removed');
     f.git('config', 'log.showRoot', 'false');

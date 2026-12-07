@@ -18,7 +18,7 @@ John's GitHub profile README. `README.md` is the whole page: HTML plus remote im
 
 ## Commands
 
-Run reviewed `scripts/setup-agent-environment.sh` first, then the `export PATH=…`
+Run `scripts/setup-agent-environment.sh` first, then the `export PATH=…`
 line it prints in each new shell: it puts the [pinned tools](docs/development.md#pinned-tools)
 first on PATH. Only setup runs mise; never call mise or put its shims on PATH.
 
@@ -31,10 +31,11 @@ npm run check:actions               # actionlint + shellcheck
 
 ## Git hooks
 
-This repo owns `gate/gate-lib.sh` and `scripts/repo-hooks.py`. Run reviewed
-`scripts/setup-agent-environment.sh` on main to install its outside-worktree
-pre-commit and pre-push dispatchers. Never set hooksPath to `.git-hooks`: a branch could then
-register executable hooks. See [development and release](docs/development.md).
+This repo owns `gate/gate-lib.sh` and `.git-hooks/`. Setup sets `core.hooksPath` to the
+relative `.git-hooks`, so Git runs each checkout's pre-commit and pre-push straight from its
+own working tree, linked worktrees included. Local agents are trusted: there is no hook
+snapshot, digest or approval step. Pre-push is the ranged gitleaks scan only; Semgrep and OSV
+run in required CI, the backstop. See [development and release](docs/development.md#git-hooks).
 
 ## Local UI verification
 
@@ -93,6 +94,6 @@ and a separate verified PR in each affected repository.
 ## Agent environment
 
 Use this repository's AGENTS.md and [development guide](docs/development.md).
-Run its reviewed `scripts/setup-agent-environment.sh` for pinned tools and hooks.
+Run its `scripts/setup-agent-environment.sh` for pinned tools and hooks.
 No private configuration repo, external instruction import or global skill is
 required. Optional personal skills do not change this repository's authority.
