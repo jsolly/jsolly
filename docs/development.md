@@ -64,9 +64,13 @@ scan, lints Markdown when the commit stages some, then runs `gate/run.sh commit`
 the Bash floor, zizmor, actionlint with ShellCheck and the TypeScript check, a few
 seconds in all. A docs-only commit stops after the Markdown lint
 (`FLEET_DOC_FAST=0 git commit` runs the checks anyway). `npm run gate` runs
-`gate/run.sh full`: the same checks over the whole tree, then the Markdown lint,
-Vitest and the Python suites. `/ship` runs it before a push and CI runs it on
-every change, so every step runs in CI.
+`gate/run.sh full`: the same checks over the whole tree, then gitleaks over
+`refs/remotes/origin/main..HEAD`, Semgrep `p/default`, the OSV-Scanner lockfile
+scan, the Markdown lint, Vitest and the Python suites. Semgrep and OSV-Scanner
+stay off the commit hook and off pre-push: both fail closed when semgrep.dev or
+api.osv.dev cannot be reached. `/ship` runs the full gate before a push and CI
+runs it on every change, so every step runs in CI. See
+[repository security checks](security-scanning.md).
 
 ## Git hooks
 

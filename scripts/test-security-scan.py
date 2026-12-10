@@ -194,6 +194,71 @@ def test_branch_gitleaks_policies_cannot_suppress_push(repo, tmp_path):
     assert '.gitleaksignore is unsupported' in ignored.stderr
 
 
+def scan_unpushed(repo):
+    return subprocess.run(
+        ['bash', '-c', 'set -euo pipefail; source gate/gate-lib.sh; ROOT="$PWD"; gate_use_mise_tools gitleaks; gate_secrets_scan_unpushed'],
+        cwd=repo, text=True, capture_output=True)
+
+
+def test_unpushed_range_scans_commits_beyond_origin_main(repo):
+    empty = scan_unpushed(repo)
+    assert empty.returncode == 0, empty.stderr
+    assert 'gitleaks (range)' in empty.stdout + empty.stderr
+    assert 'no leaks found' in empty.stderr
+    commit_secret(repo)
+    blocked = scan_unpushed(repo)
+    assert blocked.returncode == 1, blocked.stderr
+    assert secret() not in blocked.stdout + blocked.stderr
+    git(repo, 'update-ref', '-d', 'refs/remotes/origin/main')
+    missing = scan_unpushed(repo)
+    assert missing.returncode == 3, missing.stderr
+    assert 'refs/remotes/origin/main' in missing.stderr
+
+
+def test_unpushed_range_refuses_an_octopus_merge(repo):
+    base = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'checkout', '-q', '-b', 'side-a')
+    (repo / 'a.txt').write_text('a\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-qm', 'side a')
+    side_a = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'checkout', '-q', '-b', 'side-b', base)
+    (repo / 'b.txt').write_text('b\n')
+    git(repo, 'add', '.')
+    git(repo, 'commit', '-qm', 'side b')
+    side_b = git(repo, 'rev-parse', 'HEAD')
+    tree = git(repo, 'rev-parse', 'HEAD^{tree}')
+    octopus = git(repo, 'commit-tree', tree, '-p', base, '-p', side_a, '-p', side_b, '-m', 'octopus')
+    git(repo, 'update-ref', 'HEAD', octopus)
+    result = scan_unpushed(repo)
+    assert result.returncode == 1, result.stderr
+    assert 'three or more parents' in result.stderr
+
+
+def test_commit_phase_stays_offline(repo, monkeypatch):
+    calls = []
+    monkeypatch.setattr(sys, 'argv', ['security-scan.py', 'commit', '--root', str(repo)])
+    monkeypatch.setattr(scan, 'structural', lambda root: calls.append('workflow'))
+    monkeypatch.setattr(scan, 'source', lambda root: calls.append('source'))
+    monkeypatch.setattr(scan, 'dependency_scan', lambda root: calls.append('dependencies'))
+    assert scan.main() == 0
+    assert calls == ['workflow']
+
+
+def test_full_gate_phases_run_one_scanner(repo, monkeypatch):
+    calls = []
+    monkeypatch.setattr(scan, 'structural', lambda root: calls.append('workflow'))
+    monkeypatch.setattr(scan, 'source', lambda root: calls.append('source'))
+    monkeypatch.setattr(scan, 'dependency_scan', lambda root: calls.append('dependencies'))
+    monkeypatch.setattr(sys, 'argv', ['security-scan.py', 'semgrep', '--root', str(repo)])
+    assert scan.main() == 0
+    assert calls == ['source']
+    calls.clear()
+    monkeypatch.setattr(sys, 'argv', ['security-scan.py', 'osv', '--root', str(repo)])
+    assert scan.main() == 0
+    assert calls == ['dependencies']
+
+
 def test_ci_never_probes_or_skips(repo, monkeypatch):
     monkeypatch.setattr(sys, 'argv', ['security-scan.py', 'ci', '--root', str(repo)])
     calls = []
