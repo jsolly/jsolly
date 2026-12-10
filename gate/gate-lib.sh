@@ -98,6 +98,31 @@ gate_secrets_scan_staged() {
   GIT_ATTR_SOURCE="$tree" gate_gitleaks_scan git --no-banner --no-color --redact --verbose --pre-commit --staged
 }
 
+# Full-gate range: commits on HEAD that refs/remotes/origin/main does not contain, the selection CI
+# uses for a pull request. Missing origin/main fails closed (status 3). Log options match that CI
+# scan. Pre-push keeps its own per-ref selection and does not call this.
+gate_secrets_scan_unpushed() (
+  local range merges
+  echo "• gitleaks (range)"
+  git rev-parse -q --verify refs/remotes/origin/main >/dev/null || {
+    echo "✗ the range scan starts at refs/remotes/origin/main, which is missing. Fix: git fetch origin main:refs/remotes/origin/main" >&2
+    exit 3
+  }
+  range="refs/remotes/origin/main..HEAD"
+  merges="$(git rev-list --min-parents=3 "$range")" || {
+    echo "✗ cannot list the commits of the range ($range)" >&2
+    exit 3
+  }
+  if [[ -n "$merges" ]]; then
+    echo "✗ the range holds a merge with three or more parents, which the scan cannot read" >&2
+    exit 1
+  fi
+  # Scan the objects the range names, not local replacements.
+  export GIT_NO_REPLACE_OBJECTS=1
+  gate_gitleaks_scan git --no-banner --no-color --redact --verbose \
+    --log-opts="--text --diff-merges=remerge --no-color --no-textconv $range"
+)
+
 # Markdown lint when any path on stdin (added/changed, one per line) is authored
 # Markdown. lint-md.sh lints the whole working tree once. A symlink contains a path,
 # not authored Markdown: its target is checked when that regular file changes, so

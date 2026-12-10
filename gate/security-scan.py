@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Pinned scanners shared by the pre-commit checks and pull-request CI."""
+"""Pinned scanners for the commit checks, the full local gate and pull-request CI.
+
+commit runs offline zizmor. semgrep and osv are the full gate's two network scans
+(Semgrep p/default, OSV-Scanner over package-lock.json). ci runs those plus zizmor
+on a copy of the working tree; Security / security calls that phase.
+"""
 import argparse
 from pathlib import Path
 import shutil
@@ -9,8 +14,9 @@ import tempfile
 
 
 VERSIONS = {"semgrep": "1.182.1", "zizmor": "1.31.1"}
-# uv and osv-scanner are .mise.toml and mise.lock pins, found on PATH: gate/run.sh puts them there
-# (gate_use_mise_tools), and in CI the mise-action step does.
+# uv and osv-scanner are .mise.toml and mise.lock pins, found on PATH. gate/run.sh puts uv on PATH
+# for every phase and osv-scanner on PATH for the full gate (gate_use_mise_tools). CI's mise-action
+# steps install the pins each job runs.
 
 def dependencies(scanner, root):
     # Repository ignore files cannot suppress dependency findings.
@@ -77,13 +83,17 @@ def working_tree(root, tree):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("commit", "ci"))
+    parser.add_argument("phase", choices=("commit", "semgrep", "osv", "ci"))
     parser.add_argument("--root", type=Path, default=Path.cwd())
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
     try:
         if args.phase == "commit":
             structural(root)
+        elif args.phase == "semgrep":
+            source(root)
+        elif args.phase == "osv":
+            dependency_scan(root)
         else:
             with tempfile.TemporaryDirectory(prefix="jsolly-ci-scan-") as directory:
                 tree = Path(directory)

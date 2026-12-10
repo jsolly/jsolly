@@ -171,7 +171,7 @@ jobs:
           add_shims_to_path: false
           # A restored tool cache is unverified, so every run installs from the locked releases.
           cache: false
-          install_args: node uv gitleaks
+          install_args: node uv gitleaks osv-scanner
       # The next step clears any MISE_GITHUB_TOKEN the action left, before any later step runs
       # repository scripts. That is defence in depth: at this pin persist_github_token defaults to false,
       # so the token stays in the action's own process. mise-action itself evaluates the checked-out
@@ -182,6 +182,9 @@ jobs:
         run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
       - run: npm ci
         if: steps.verified-tree.outputs.run_full != 'false'
+      # The full gate scans with Semgrep p/default, OSV-Scanner and gitleaks over
+      # refs/remotes/origin/main..HEAD. Security / security runs gate/security-scan.py ci
+      # (those Semgrep and OSV scans, plus offline zizmor) as its own required check.
       - name: Run complete repository gate
         if: steps.verified-tree.outputs.run_full != 'false'
         run: npm run gate
