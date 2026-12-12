@@ -128,17 +128,6 @@ def test_pre_push_refuses_malformed_input(repo, tmp_path, line):
     assert 'Malformed pre-push input' in result.stderr
 
 
-def test_ci_scans_a_copy_of_the_working_tree_without_escaping_it(repo, tmp_path):
-    (repo / 'safe.txt').write_text('working copy')
-    (repo / 'untracked.txt').write_text('untracked')
-    scan.working_tree(repo, tmp_path / 'scan')
-    assert (tmp_path / 'scan/safe.txt').read_text() == 'working copy'
-    assert (tmp_path / 'scan/untracked.txt').read_text() == 'untracked'
-    (repo / 'link').symlink_to(tmp_path)
-    with pytest.raises(ValueError, match='Unsafe path'):
-        scan.working_tree(repo, tmp_path / 'scan-again')
-
-
 def test_dependency_scanner_cannot_use_repository_ignore_config(repo, monkeypatch):
     calls = []
 
@@ -259,31 +248,6 @@ def test_full_gate_phases_run_one_scanner(repo, monkeypatch):
     assert calls == ['dependencies']
 
 
-def test_ci_never_probes_or_skips(repo, monkeypatch):
-    monkeypatch.setattr(sys, 'argv', ['security-scan.py', 'ci', '--root', str(repo)])
-    calls = []
-    monkeypatch.setattr(scan, 'structural', lambda root: calls.append('workflow'))
-    monkeypatch.setattr(scan, 'source', lambda root: calls.append('source'))
-    monkeypatch.setattr(scan, 'dependency_scan', lambda root: calls.append('dependencies'))
-    assert scan.main() == 0
-    assert calls == ['workflow', 'source', 'dependencies']
-
-
-def test_ci_attempts_dependency_scan_after_source_failure(repo, monkeypatch):
-    calls = []
-    monkeypatch.setattr(sys, 'argv', ['security-scan.py', 'ci', '--root', str(repo)])
-    monkeypatch.setattr(scan, 'structural', lambda root: calls.append('workflow'))
-
-    def failed_source(root):
-        calls.append('source')
-        raise subprocess.CalledProcessError(1, 'semgrep')
-
-    monkeypatch.setattr(scan, 'source', failed_source)
-    monkeypatch.setattr(scan, 'dependency_scan', lambda root: calls.append('dependencies'))
-    assert scan.main() == 1
-    assert calls == ['workflow', 'source', 'dependencies']
-
-
 def test_fixture_execution_cannot_mutate_an_inherited_outer_index(repo, tmp_path):
     outer_index = repo / '.git/index'
     before = outer_index.read_bytes()
@@ -292,8 +256,7 @@ def test_fixture_execution_cannot_mutate_an_inherited_outer_index(repo, tmp_path
     result = subprocess.run(
         [sys.executable, '-m', 'pytest', '-q', '-p', 'no:cacheprovider',
          '--basetemp', str(tmp_path / 'child-fixtures'),
-         str(Path(__file__).resolve()) + '::test_actual_pre_push_refuses_secret_committed_with_hooks_bypassed',
-         str(Path(__file__).resolve()) + '::test_ci_scans_a_copy_of_the_working_tree_without_escaping_it'],
+         str(Path(__file__).resolve()) + '::test_actual_pre_push_refuses_secret_committed_with_hooks_bypassed'],
         cwd=repo, env=poisoned, text=True, capture_output=True, timeout=60)
     assert result.returncode == 0, result.stdout + result.stderr
     assert outer_index.read_bytes() == before

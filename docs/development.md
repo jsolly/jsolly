@@ -42,7 +42,7 @@ version; it never falls back to another copy on PATH. It trusts the gated
 tree's `.mise.toml` for those calls, so a new linked worktree needs no
 `mise trust`. Interactive shells get the tools from mise's shims or activation.
 
-CI and Security install the same pins with `jdx/mise-action`,
+CI installs the same pins with `jdx/mise-action`,
 `add_shims_to_path: false` and `cache: false`; the action puts each tool's
 install directory on PATH. The next step clears any `MISE_GITHUB_TOKEN` the
 action left (defence in depth: at the pinned v5.2.7, `persist_github_token`
@@ -102,8 +102,8 @@ the default branch, weaken rulesets, bypass checks or use an admin merge.
 The agent that opens a pull request owns it. It opens ready work as non-draft
 and, right after the last of opening it, marking it ready, or pushing the final reviewed head, arms native squash auto-merge on the reviewed head
 with its own session: `gh pr merge <n> --auto --squash --match-head-commit <sha>`
-(dotagents `rules/pr-auto-merge.md`). GitHub merges once the required `ci` and
-`security` checks pass on that head. The merge is attributed to the agent's
+(dotagents `rules/pr-auto-merge.md`). GitHub merges once the required `ci`
+check passes on that head. The merge is attributed to the agent's
 account, so the normal `push` workflows run. Hold a pull request by converting
 it to a draft or running `gh pr merge --disable-auto`. Dependabot pull requests
 are never armed unless John asks. Repository auto-merge stays enabled. Rulesets

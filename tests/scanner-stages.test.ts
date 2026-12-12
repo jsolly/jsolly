@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 
 /** John's scanner stages (2026-12-10): where each scanner runs, and where it must not. */
@@ -16,6 +16,8 @@ describe('scanner stages', () => {
     expect(precommit).toContain('gate_begin_commit "jsolly"');
     expect(lib).toContain('gate_secrets_scan_staged');
     expect(lib).toContain('gate_gitleaks_scan git --no-banner --no-color --redact --verbose --pre-commit --staged');
+    expect(fast).toContain('run_step "workflow security" python3 -I gate/security-scan.py commit');
+    expect(fast).toContain('run_step "actionlint" npm run check:actions');
     expect(fast).not.toContain('gate_secrets_scan_unpushed');
     expect(fast).not.toContain('security-scan.py semgrep');
     expect(fast).not.toContain('security-scan.py osv');
@@ -28,21 +30,22 @@ describe('scanner stages', () => {
 
   it('keeps Semgrep and OSV-Scanner off pre-push, and Checkov and Trivy out of the gate', () => {
     const prepush = read('.git-hooks/pre-push');
+    const ci = read('.github/workflows/ci.yml');
     const gate = [
       prepush,
       read('.git-hooks/pre-commit'),
       read('gate/run.sh'),
       read('gate/gate-lib.sh'),
       read('gate/security-scan.py'),
-      read('.github/workflows/ci.yml'),
-      read('.github/workflows/security.yml'),
+      ci,
     ].join('\n');
     expect(prepush).toContain('gate_gitleaks_scan git --no-banner --no-color --redact --log-opts="$opts"');
     expect(prepush).not.toMatch(/\b(semgrep|osv-scanner|checkov|trivy)\b/u);
     expect(gate).not.toMatch(/\b(checkov|trivy)\b/iu);
-    expect(read('.github/workflows/security.yml')).toContain('python3 -I gate/security-scan.py ci');
-    expect(read('.github/workflows/ci.yml')).toContain('install_args: node uv gitleaks osv-scanner');
-    expect(read('.github/workflows/ci.yml')).toContain('npm run gate');
+    expect(existsSync('.github/workflows/security.yml')).toBe(false);
+    expect(ci).toContain('install_args: node uv gitleaks osv-scanner');
+    expect(ci).toContain('npm run gate');
+    expect(ci).not.toMatch(/\blabeled\b|dependabot\[bot\]|ow-ci|Deferred validation|ci-deferred/u);
     const scan = read('gate/security-scan.py');
     expect(scan).toContain('"p/default"');
     expect(scan).toContain('"package-lock.json"');

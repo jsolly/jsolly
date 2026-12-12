@@ -11,7 +11,7 @@ follow the staged scan are in [commit checks](development.md#commit-checks-and-t
 | Pre-commit | Offline gitleaks on the staged index (`gitleaks git --pre-commit --staged`), from `gate_begin_commit`, then the fast checks. zizmor's workflow check is offline |
 | Pre-push | Gitleaks on the outgoing range only. No Semgrep or OSV-Scanner |
 | Full local gate (`npm run gate`) | The pre-commit checks, then gitleaks over `refs/remotes/origin/main..HEAD`, Semgrep `p/default` and the OSV-Scanner lockfile scan, then the slow suites. No Checkov: this repository has no CloudFormation. Trivy stays excluded |
-| CI | `CI / ci` runs its own gitleaks range, then `npm run gate`, so those three scans run there too. `Security / security` runs `python3 -I gate/security-scan.py ci` (Semgrep `p/default`, the OSV-Scanner lockfile scan and offline zizmor). `ci.yml` has no separate Semgrep step |
+| CI | `CI / ci` runs its own gitleaks range, then `npm run gate`, so offline zizmor, actionlint, Semgrep `p/default`, the OSV-Scanner lockfile scan and the gitleaks range all run inside that single required job |
 
 Pre-push checks every pushed ref, including commits created with hooks bypassed.
 Pinned built-in gitleaks rules are explicit; repository config, ignore files and
@@ -39,18 +39,16 @@ config and all findings enabled. The full gate's gitleaks range is
 `refs/remotes/origin/main..HEAD`. A missing `origin/main` fails closed. This
 repository has no inherited risk exceptions.
 
-The same Semgrep and OSV checks run in `Security / security` on PRs and main,
-with Dependabot validation deferred until an authorized `ow-ci` label event,
-matching the existing CI policy. Every later bot update needs a fresh kick.
-
-The existing `CI / ci` job still runs a gitleaks range before any repository
-code, of the history the change adds (on main, since the nearest green push).
-The full gate, later in that same job, scans `refs/remotes/origin/main..HEAD`.
-No second gitleaks job is added. The job uses SHA-pinned Actions and disabled
-persisted checkout credentials. The Security job also uses SHA-pinned Actions,
-read-only repository permission, and no AWS credentials. A failed security job
-blocks only when GitHub rulesets require it; committing a workflow does not
-establish that setting.
+The single required `CI / ci` job runs on `opened`, `synchronize`, and
+`reopened` pull request events for every author (including Dependabot) and on
+pushes to `main`. It runs a gitleaks range before any repository code, of the
+history the change adds (on main, since the nearest green push). The full gate,
+later in that same job, runs offline zizmor, actionlint, gitleaks over
+`refs/remotes/origin/main..HEAD`, Semgrep `p/default` and OSV-Scanner. No
+separate security workflow or `ow-ci` deferral exists. The job uses SHA-pinned
+Actions, read-only permissions, disabled persisted checkout credentials, and no
+AWS credentials. Required-check enforcement lives in GitHub rulesets;
+committing a workflow does not establish that setting.
 
 ## Installation and verification
 
@@ -63,12 +61,10 @@ needed for initial tool resolution, Semgrep rules and OSV advisory queries.
 Unavailable tools fail the relevant check. Semgrep and OSV service failures fail
 the full local gate and CI.
 
-Run `npm run gate` for the complete local gate, including Semgrep `p/default`,
-the OSV-Scanner lockfile scan and the gitleaks range over
-`refs/remotes/origin/main..HEAD`. `python3 -I gate/security-scan.py ci` is what
-`Security / security` runs: those two scans plus offline zizmor, on a copy of
-the tree. The pre-commit hook's gitleaks scan is the staged index. Pre-push and
-CI each scan a commit range.
+Run `npm run gate` for the complete local gate, including offline zizmor,
+Semgrep `p/default`, the OSV-Scanner lockfile scan and the gitleaks range over
+`refs/remotes/origin/main..HEAD`. The pre-commit hook's gitleaks scan is the
+staged index. Pre-push and CI each scan a commit range.
 
 The existing Python suites retain real Git/gitleaks, malformed-input and
 staged coverage. New Vitest tests run the tracked
