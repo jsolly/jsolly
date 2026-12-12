@@ -1,9 +1,8 @@
 #!/usr/bin/env python3
-"""Pinned scanners for the commit checks, the full local gate and pull-request CI.
+"""Pinned scanners for the commit checks and the full gate (local and CI).
 
 commit runs offline zizmor. semgrep and osv are the full gate's two network scans
-(Semgrep p/default, OSV-Scanner over package-lock.json). ci runs those plus zizmor
-on a copy of the working tree; Security / security calls that phase.
+(Semgrep p/default, OSV-Scanner over package-lock.json).
 """
 import argparse
 from pathlib import Path
@@ -16,7 +15,7 @@ import tempfile
 VERSIONS = {"semgrep": "1.182.1", "zizmor": "1.31.1"}
 # uv and osv-scanner are .mise.toml and mise.lock pins, found on PATH. gate/run.sh puts uv on PATH
 # for every phase and osv-scanner on PATH for the full gate (gate_use_mise_tools). CI's mise-action
-# steps install the pins each job runs.
+# step installs the pins the job runs.
 
 def dependencies(scanner, root):
     # Repository ignore files cannot suppress dependency findings.
@@ -60,30 +59,9 @@ def dependency_scan(root):
     dependencies(binary("osv-scanner"), root)
 
 
-def git(root, *args):
-    return subprocess.check_output(["git", "--no-replace-objects", "-C", str(root), *args])
-
-
-def working_tree(root, tree):
-    """Copy tracked and unignored files without following links outside the repo."""
-    paths = git(root, "ls-files", "-z", "--cached", "--others", "--exclude-standard")
-    for raw in set(paths.split(b"\0")) - {b""}:
-        path = Path(raw.decode())
-        original = root / path
-        if path.is_absolute() or ".." in path.parts or original.is_symlink():
-            raise ValueError("Unsafe path in security scan")
-        if not original.exists():
-            continue
-        if not original.resolve().is_relative_to(root):
-            raise ValueError("Security scan path escapes the repository")
-        target = tree / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(original, target)
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("phase", choices=("commit", "semgrep", "osv", "ci"))
+    parser.add_argument("phase", choices=("commit", "semgrep", "osv"))
     parser.add_argument("--root", type=Path, default=Path.cwd())
     args = parser.parse_args()
     root = args.root.resolve(strict=True)
@@ -92,21 +70,8 @@ def main():
             structural(root)
         elif args.phase == "semgrep":
             source(root)
-        elif args.phase == "osv":
-            dependency_scan(root)
         else:
-            with tempfile.TemporaryDirectory(prefix="jsolly-ci-scan-") as directory:
-                tree = Path(directory)
-                working_tree(root, tree)
-                failures = []
-                for check in (structural, source, dependency_scan):
-                    try:
-                        check(tree)
-                    except (OSError, ValueError, subprocess.CalledProcessError) as error:
-                        print(f"{check.__name__} failed: {error}", file=sys.stderr)
-                        failures.append(check.__name__)
-                if failures:
-                    raise ValueError("Failed security checks: " + ", ".join(failures))
+            dependency_scan(root)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"security scan failed: {error}", file=sys.stderr)
         return 1

@@ -6,7 +6,7 @@ Ship profile: `gate-only`
 
 **Integration: branch → reviewed PR → merge on green `CI / ci`.** Follow [local release instructions](docs/development.md). Agents never push to `main`, change rulesets, or admin-merge.
 
-The agent that opens a pull request owns it: it opens ready work as non-draft and arms native squash auto-merge on the reviewed head with its own session (`gh pr merge <n> --auto --squash --match-head-commit <sha>`, per dotagents `rules/pr-auto-merge.md`). GitHub merges it once the required `ci` and `security` checks pass. Convert it to a draft or run `gh pr merge --disable-auto` to hold it. Dependabot pull requests are never armed unless John asks.
+The agent that opens a pull request owns it: it opens ready work as non-draft and arms native squash auto-merge on the reviewed head with its own session (`gh pr merge <n> --auto --squash --match-head-commit <sha>`, per dotagents `rules/pr-auto-merge.md`). GitHub merges it once the required `ci` check passes. Convert it to a draft or run `gh pr merge --disable-auto` to hold it. Dependabot pull requests are never armed unless John asks.
 
 Local gate before push: `npm run gate` (the full gate: the commit checks over the whole tree, then the slow suites; CI runs it too).
 
@@ -67,15 +67,11 @@ Canonical contract: [local CI helper](scripts/ci-verified-tree.sh).
 
 ## Dependabot CI
 
-Dependabot PR events allocate no validation runners until an explicitly
-authorized maintenance run applies the `ow-ci` label. Only the `labeled` event
-that adds `ow-ci` runs the real `ci` check. A later Dependabot push defers again
-until a drain re-kicks the new head (remove, then re-add `ow-ci`). Deferred runs
-report `ci-deferred` and cannot satisfy the required `ci` check. The Security
-workflow follows the same authorization predicate and reports `security-deferred`
-for deferred events. Skipped or
-absent checks never authorize a dependency merge. See the Dependabot CI kick in
-the repository CI workflow and local release instructions.
+Dependabot pull requests run the same single required `ci` job as every other
+pull request on `opened`, `synchronize`, and `reopened`. That job runs the
+range secrets scan and the full repository gate (including zizmor, actionlint,
+Semgrep, and OSV-Scanner). There is no `labeled` deferral or `ow-ci` label
+gate. Skipped or absent checks never authorize a dependency merge.
 
 ## Configuration
 

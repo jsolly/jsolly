@@ -100,7 +100,7 @@ describe("the range secrets scan reads the gitleaks release mise.lock pins", () 
 describe("every mise-action step", () => {
   const workflows = readdirSync(join(REPO, ".github/workflows")).filter((n) => /\.ya?ml$/u.test(n));
   const using = workflows.filter((n) => readFileSync(join(REPO, ".github/workflows", n), "utf8").includes("jdx/mise-action@"));
-  it("exists in CI and in the security workflow", () => assert.deepEqual(using, ["ci.yml", "security.yml"]));
+  it("exists in CI", () => assert.deepEqual(using, ["ci.yml"]));
   for (const name of using) {
     it(`in ${name} runs uncached without shims and is followed by the token clear`, () => {
       const lines = readFileSync(join(REPO, ".github/workflows", name), "utf8").split("\n");

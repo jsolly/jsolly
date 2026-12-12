@@ -2,15 +2,11 @@
 # No deployment or external configuration repository is required.
 
 name: CI
-run-name: >-
-  ${{ (github.event_name != 'pull_request' ||
-  (github.event.action != 'labeled' && github.event.pull_request.user.login != 'dependabot[bot]') ||
-  (github.event.action == 'labeled' && github.event.label.name == 'ow-ci')) && format('{0} validation', github.workflow) || 'Deferred validation' }}
 
 on:
   workflow_dispatch:
   pull_request:
-    types: [opened, synchronize, reopened, labeled]
+    types: [opened, synchronize, reopened]
   push:
     branches: [main]
 
@@ -21,9 +17,7 @@ on:
 # run left to finish would queue a Deploy that refuses as stale.
 concurrency:
   group: >-
-    ${{ (github.event_name != 'pull_request' ||
-    (github.event.action != 'labeled' && github.event.pull_request.user.login != 'dependabot[bot]') ||
-    (github.event.action == 'labeled' && github.event.label.name == 'ow-ci')) && format('ci-{0}-{1}-{2}', github.workflow, github.event.pull_request.number || github.ref, github.event_name) || format('deferred-{0}', github.run_id) }}
+    ${{ format('ci-{0}-{1}-{2}', github.workflow, github.event.pull_request.number || github.ref, github.event_name) }}
   cancel-in-progress: true
 
 permissions:
@@ -32,19 +26,10 @@ permissions:
   pull-requests: read
 
 jobs:
-  # Dependabot PRs skip until a provenanced optimize-workspaces drain applies
-  # `ow-ci`. Only that `labeled` event runs CI, so a later Dependabot push
-  # defers again until the drain re-kicks the new head. Deferred jobs use
-  # name `ci-deferred` so a skipped required `ci` check cannot look green.
+  # One required `ci` job runs the range secrets scan and the full repository
+  # gate (including zizmor, actionlint, Semgrep and OSV-Scanner) for every PR.
   ci:
-    name: >-
-      ${{ (github.event_name != 'pull_request' ||
-      (github.event.action != 'labeled' && github.event.pull_request.user.login != 'dependabot[bot]') ||
-      (github.event.action == 'labeled' && github.event.label.name == 'ow-ci')) && 'ci' || 'ci-deferred' }}
-    if: >-
-      github.event_name != 'pull_request' ||
-      (github.event.action != 'labeled' && github.event.pull_request.user.login != 'dependabot[bot]') ||
-      (github.event.action == 'labeled' && github.event.label.name == 'ow-ci')
+    name: ci
     runs-on: ubuntu-24.04-arm
     # A stalled step fails fast instead of holding the required check to the 6-hour default.
     timeout-minutes: 10
@@ -182,9 +167,8 @@ jobs:
         run: echo "MISE_GITHUB_TOKEN=" >> "$GITHUB_ENV"
       - run: npm ci
         if: steps.verified-tree.outputs.run_full != 'false'
-      # The full gate scans with Semgrep p/default, OSV-Scanner and gitleaks over
-      # refs/remotes/origin/main..HEAD. Security / security runs gate/security-scan.py ci
-      # (those Semgrep and OSV scans, plus offline zizmor) as its own required check.
+      # The full gate runs offline zizmor, actionlint, Semgrep p/default, OSV-Scanner
+      # and gitleaks over refs/remotes/origin/main..HEAD inside this single `ci` job.
       - name: Run complete repository gate
         if: steps.verified-tree.outputs.run_full != 'false'
         run: npm run gate
