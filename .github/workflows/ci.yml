@@ -148,7 +148,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: bash scripts/ci-verified-tree.sh
       # Installs the tools this job runs from .mise.toml and mise.lock at their locked versions.
-      - uses: jdx/mise-action@b44d12e7d0d8ee7461bb893e1b1993500433185b # v5.2.7
+      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
         if: steps.verified-tree.outputs.run_full != 'false'
         with:
           version: 2026.9.12
