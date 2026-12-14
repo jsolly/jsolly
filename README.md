@@ -12,9 +12,9 @@ the convergence of spatial computing and AI.</p>
 <ul>
   <li><a href="https://github.com/jsolly/learn-the-far">learn-the-far</a>:
     Astro/Svelte flashcards for the Federal Acquisition Regulation</li>
-  <li><a href="https://github.com/jsolly/GeoRoids">GeoRoids</a>:
+  <li><a href="https://www.georoids.com/">GeoRoids</a>:
     multiplayer, authoritative-server browser game</li>
-  <li><a href="https://github.com/jsolly/checkboxes">checkboxes</a>:
+  <li><a href="https://www.checkboxes.xyz/">checkboxes</a>:
     nested-checkbox reference implementations across frameworks</li>
 </ul>
 
