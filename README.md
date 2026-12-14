@@ -10,8 +10,6 @@ the convergence of spatial computing and AI.</p>
 
 <h3>Projects</h3>
 <ul>
-  <li><a href="https://github.com/jsolly/learn-the-far">learn-the-far</a>:
-    Astro/Svelte flashcards for the Federal Acquisition Regulation</li>
   <li><a href="https://www.georoids.com/">GeoRoids</a>:
     multiplayer, authoritative-server browser game</li>
   <li><a href="https://www.checkboxes.xyz/">checkboxes</a>:
