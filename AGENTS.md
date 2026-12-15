@@ -42,7 +42,7 @@ scan only; Semgrep and OSV run in required CI, the backstop. See [development an
 
 No local server or build: GitHub renders `README.md`. Once `/ship` pushes, review the pushed head at
 `https://github.com/jsolly/jsolly/blob/<head-sha>/README.md` in the harness browser (the SHA URL
-survives the squash merge's branch deletion; the loopback-only smoke fallback cannot reach
+survives the squash merge's branch deletion; the loopback-only sanity-check fallback cannot reach
 github.com). After merge, the live page is <https://github.com/jsolly>. No auth. Check that the profile content renders and its images and links remain usable
 in both GitHub themes: capture or explicitly observe the page in light and in dark, and exercise
 every `<picture>` / `prefers-color-scheme` source. Text in any image must reach 4.5:1 contrast
