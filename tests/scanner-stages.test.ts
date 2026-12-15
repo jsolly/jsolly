@@ -43,7 +43,7 @@ describe('scanner stages', () => {
     expect(prepush).not.toMatch(/\b(semgrep|osv-scanner|checkov|trivy)\b/u);
     expect(gate).not.toMatch(/\b(checkov|trivy)\b/iu);
     expect(existsSync('.github/workflows/security.yml')).toBe(false);
-    expect(ci).toContain('install_args: node uv gitleaks osv-scanner');
+    expect(ci).toContain('install_args: node uv osv-scanner');
     expect(ci).toContain('npm run gate');
     expect(ci).not.toMatch(/\blabeled\b|dependabot\[bot\]|ow-ci|Deferred validation|ci-deferred/u);
     const scan = read('gate/security-scan.py');

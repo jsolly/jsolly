@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 
 const SOURCE = process.cwd();
 const ZERO = '0'.repeat(40);
@@ -11,11 +11,15 @@ const TOKEN = ['ghp', createHash('sha256').update('push policy fixture').digest(
 const fixtures: string[] = [];
 afterAll(() => { for (const path of fixtures) rmSync(path, { recursive: true, force: true }); });
 
-// .mise.toml and mise.lock let the hook find gitleaks at the pinned version, as in a real clone.
-const BUNDLE = ['.git-hooks/pre-push', 'gate/gate-lib.sh', '.mise.toml', 'mise.lock'];
-// The fixture HOME is empty, so point mise at the installs this checkout already has.
-const MISE_DATA_DIR = process.env['MISE_DATA_DIR']
-  ?? join(process.env['XDG_DATA_HOME'] ?? join(homedir(), '.local', 'share'), 'mise');
+// scripts/gitleaks.sh gives the hook the pinned gitleaks, as in a real clone.
+const BUNDLE = ['.git-hooks/pre-push', 'gate/gate-lib.sh', 'scripts/gitleaks.sh'];
+// The fixture HOME is empty, so point the hook at the Gitleaks cache this machine fills once below;
+// the hook then downloads nothing, which the stubbed curl confirms.
+const CACHE = process.env['XDG_CACHE_HOME'] ?? join(homedir(), '.cache');
+beforeAll(() => {
+  const r = spawnSync('bash', ['scripts/gitleaks.sh'], { cwd: SOURCE, encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(`scripts/gitleaks.sh: ${r.stderr}`);
+});
 const BASE_ENV = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !key.startsWith('GIT_') && !key.startsWith('PYTHON')));
 
@@ -26,9 +30,8 @@ function fixture() {
   for (const dir of [repo, home, bin, join(root, 'tmp')]) mkdirSync(dir);
   const env = {
     ...BASE_ENV, HOME: home, TMPDIR: join(root, 'tmp'),
-    XDG_CACHE_HOME: join(home, 'cache'), XDG_CONFIG_HOME: join(home, 'config'),
+    XDG_CACHE_HOME: CACHE, XDG_CONFIG_HOME: join(home, 'config'),
     XDG_STATE_HOME: join(home, 'state'), XDG_DATA_HOME: join(home, 'data'),
-    MISE_DATA_DIR,
     GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null',
     GIT_AUTHOR_NAME: 'Fixture', GIT_AUTHOR_EMAIL: 'fixture@example.invalid',
     GIT_COMMITTER_NAME: 'Fixture', GIT_COMMITTER_EMAIL: 'fixture@example.invalid',
@@ -62,7 +65,7 @@ function fixture() {
     expect(readFileSync(log, 'utf8')).toBe('');
     return { status: r.status, out: `${r.stdout}${r.stderr}` };
   }
-  return { base, commit, git, push, repo };
+  return { base, bin, commit, git, push, repo };
 }
 function ref(local: string, remote: string) { return `refs/heads/topic ${local} refs/heads/topic ${remote}\n`; }
 
@@ -97,11 +100,11 @@ describe('tracked gitleaks-only pre-push', () => {
     const r = f.push(ref(clean, f.base) + ref(leak, f.base));
     expect(r.status, r.out).not.toBe(0); expect(r.out).not.toContain(TOKEN);
   });
-  it('refuses, rather than using another gitleaks on PATH, when the tree pins none', () => {
-    const f = fixture(); const tip = f.commit('clean\n');
-    rmSync(join(f.repo, '.mise.toml'));
+  it('scans with the pinned gitleaks, not a gitleaks that passes everything on PATH', () => {
+    const f = fixture(); const tip = f.commit(TOKEN);
+    writeFileSync(join(f.bin, 'gitleaks'), "#!/usr/bin/env bash\necho 'no leaks found' >&2\n", { mode: 0o755 });
     const r = f.push(ref(tip, f.base)); expect(r.status, r.out).not.toBe(0);
-    expect(r.out).toContain('✗ gitleaks is not installed at the version .mise.toml and mise.lock pin');
-    expect(r.out).not.toContain('no leaks found');
+    expect(r.out).toMatch(/leaks found: [1-9]/u); expect(r.out).not.toContain('no leaks found');
+    expect(r.out).not.toContain(TOKEN);
   });
 });

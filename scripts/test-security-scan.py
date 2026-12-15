@@ -48,9 +48,9 @@ def git(root, *args):
 def repo(tmp_path):
     root = tmp_path / 'repo'
     root.mkdir()
-    # .mise.toml and mise.lock let the hooks find gitleaks at the pinned version, as in a real clone.
+    # scripts/gitleaks.sh gives the hooks the pinned gitleaks, as in a real clone.
     for name in ['.git-hooks/pre-commit', '.git-hooks/pre-push', 'gate/gate-lib.sh', 'gate/security-scan.py',
-                 'scripts/repo-python.sh', 'scripts/setup-agent-environment.sh', '.mise.toml', 'mise.lock']:
+                 'scripts/repo-python.sh', 'scripts/setup-agent-environment.sh', 'scripts/gitleaks.sh']:
         target = root / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(ROOT / name, target)
@@ -185,7 +185,7 @@ def test_branch_gitleaks_policies_cannot_suppress_push(repo, tmp_path):
 
 def scan_unpushed(repo):
     return subprocess.run(
-        ['bash', '-c', 'set -euo pipefail; source gate/gate-lib.sh; ROOT="$PWD"; gate_use_mise_tools gitleaks; gate_secrets_scan_unpushed'],
+        ['bash', '-c', 'set -euo pipefail; source gate/gate-lib.sh; ROOT="$PWD"; gate_secrets_scan_unpushed'],
         cwd=repo, text=True, capture_output=True)
 
 

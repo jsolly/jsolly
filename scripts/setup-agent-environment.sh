@@ -50,6 +50,8 @@ done < <(git worktree list --porcelain)
 install_public_mise
 mise trust "$root/.mise.toml"
 mise install --locked
+# The hooks get the pinned Gitleaks from scripts/gitleaks.sh; fetch it now so a blocked download shows here.
+bash "$root/scripts/gitleaks.sh" >/dev/null
 # mise's shims run each tool at the version .mise.toml and mise.lock pin for the directory it runs in.
 shims_line="$(mise activate bash --shims)"
 eval "$shims_line"

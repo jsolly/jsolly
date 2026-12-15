@@ -1,6 +1,7 @@
-# Repo-scoped pins for Node and the system CLIs the gate runs. This repository owns these pins, and
-# they are its only tool pins. scripts/setup-agent-environment.sh installs them (`mise install
-# --locked`); the hooks and gate/run.sh put them first on PATH (gate_use_mise_tools in gate/gate-lib.sh).
+# Repo-scoped pins for Node and the system CLIs the gate runs. This repository owns these pins.
+# Gitleaks is not here: scripts/gitleaks.sh pins it, so the hooks' secret scans need no mise.
+# scripts/setup-agent-environment.sh installs these (`mise install --locked`); gate/run.sh puts them
+# first on PATH (gate_use_mise_tools in gate/gate-lib.sh).
 #
 # mise.lock pins each tool's download URL and checksum per platform so installs
 # need no GitHub API lookup. To bump a pin, edit it here, run `mise lock`, and
@@ -20,6 +21,5 @@ lockfile_platforms = ["linux-x64", "linux-arm64", "macos-arm64"]
 
 [tools]
 node = "26.13.0"
-gitleaks = "8.24.2"
 uv = "0.12.22"
 osv-scanner = "2.7.0"

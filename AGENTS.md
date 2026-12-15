@@ -36,7 +36,29 @@ relative `.git-hooks`, so Git runs each checkout's pre-commit and pre-push strai
 own working tree, linked worktrees included. Local agents are trusted: there is no hook
 snapshot, digest or approval step. Pre-commit runs the staged gitleaks scan and the fast checks
 (`gate/run.sh commit`); the slow suites run in `npm run gate`. Pre-push is the ranged gitleaks
-scan only; Semgrep and OSV run in required CI, the backstop. See [development and release](docs/development.md#git-hooks).
+scan only; Semgrep and OSV run in required CI, the backstop. Every gitleaks scan, CI's included,
+runs the pinned, checksummed release `scripts/gitleaks.sh` fetches, so pre-push needs no mise; the
+commit checks still need setup's mise tools. See [development and release](docs/development.md#git-hooks).
+
+## Tests
+
+Every test is a scenario test: it names a behavior John, an agent or a caller would notice and
+fails if that behavior breaks. A scenario is not necessarily end to end: enter at the cheapest real
+point that exercises the behavior. Here that is usually a tracked hook, `scripts/gitleaks.sh`, a
+gate step or a README check run the way an agent or CI runs it, against a throwaway Git fixture,
+checking what they would see: the exit status and the message printed. Tricky logic gets a scenario
+too, entered at the function its caller uses.
+
+- Vitest scenarios live in `tests/`; the Python suites are `scripts/test-*.py`.
+- Test the happy path, plus a gate refusing what it exists to refuse (a leaked secret, a download
+  that fails its checksum). Inject a fault only where the failure would otherwise go unnoticed.
+- Use a stand-in only for an external service the suite can't reach; don't pin configuration values.
+- Expectations come from source data (the README, fixtures, pinned versions), never from the code
+  under test.
+- Keep each case under 30 s on CI; less coverage beats a slower test. A longer one says why in a
+  comment beside it, and its PR names it and its runtime.
+- Before deleting a test, map each rule it enforced to a scenario or a gate check, or record that the
+  behavior was retired.
 
 ## Local UI verification
 

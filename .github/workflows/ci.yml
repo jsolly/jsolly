@@ -39,41 +39,18 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      # Nothing but the checkout runs before the scan: an earlier step could rewrite the git config,
-      # PATH, or environment the scan reads history with.
+      # Nothing but the checkout and scripts/gitleaks.sh, which fetches the pinned scanner, runs before
+      # the scan: an earlier step could rewrite the git config, PATH, or environment the scan reads
+      # history with.
       - name: Secrets scan (range)
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          # The version, release URL and archive checksum are mise.lock's gitleaks entry for this job's
-          # runner (linux-arm64), read with awk, so the pin lives in one place and no repository code
-          # runs first.
-          locked="$(awk -v entry='[tools.gitleaks."platforms.linux-arm64"]' '
-            $0 == "[[tools.gitleaks]]" { tool = 1; tools++; next }
-            $0 == entry { inside = 1; seen++; next }
-            /^\[/ { inside = 0; tool = 0 }
-            tool && sub(/^version = "/, "") && sub(/"$/, "") { version = $0 }
-            inside && sub(/^url = "/, "") && sub(/"$/, "") { url = $0 }
-            inside && sub(/^checksum = "sha256:/, "") && sub(/"$/, "") { sum = $0 }
-            END { if (tools == 1 && seen == 1) print version, url, sum }
-          ' mise.lock)"
-          read -r version url checksum <<<"$locked" || true
-          # Only the official release archive of the locked version: a dot-segment or any other URL
-          # (curl would normalise ../ to reach another repository) is refused.
-          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ||
-            "$url" != "https://github.com/gitleaks/gitleaks/releases/download/v$version/gitleaks_${version}_linux_arm64.tar.gz" ||
-            ! "$checksum" =~ ^[0-9a-f]{64}$ ]]; then
-            echo "✗ mise.lock needs exactly one gitleaks entry and one linux-arm64 build of it, whose url is that version's official release archive and whose checksum is sha256. Fix: restore that entry in mise.lock" >&2
-            exit 1
-          fi
+          # The pinned, checksummed release the hooks use; scripts/gitleaks.sh is the one place its
+          # version lives.
+          scanner="$(bash scripts/gitleaks.sh)"
           tmp=$(mktemp -d)
-          curl --fail --location --silent --show-error \
-            --connect-timeout 10 --max-time 120 --retry 3 --retry-connrefused \
-            "$url" --output "$tmp/gitleaks.tar.gz"
-          echo "$checksum  $tmp/gitleaks.tar.gz" | /usr/bin/sha256sum --check
-          tar -xzf "$tmp/gitleaks.tar.gz" -C "$tmp"
-          sudo install -m 755 "$tmp/gitleaks" /usr/local/bin/gitleaks
           if [[ "$GITHUB_REF" != refs/heads/main ]]; then
             range="refs/remotes/origin/main..HEAD" # a PR, or a dispatch elsewhere: all it adds to main
           else
@@ -139,7 +116,7 @@ jobs:
             exit 1
           fi
           printf '[extend]\nuseDefault = true\n' > "$tmp/gitleaks.toml"
-          /usr/local/bin/gitleaks git --config "$tmp/gitleaks.toml" --gitleaks-ignore-path /dev/null --ignore-gitleaks-allow --no-banner --no-color --redact --verbose --log-opts="--text --diff-merges=remerge --no-color --no-textconv $range"
+          "$scanner" git --config "$tmp/gitleaks.toml" --gitleaks-ignore-path /dev/null --ignore-gitleaks-allow --no-banner --no-color --redact --verbose --log-opts="--text --diff-merges=remerge --no-color --no-textconv $range"
       - name: Check for a validated PR tree
         id: verified-tree
         timeout-minutes: 1
@@ -156,7 +133,7 @@ jobs:
           add_shims_to_path: false
           # A restored tool cache is unverified, so every run installs from the locked releases.
           cache: false
-          install_args: node uv gitleaks osv-scanner
+          install_args: node uv osv-scanner
       # The next step clears any MISE_GITHUB_TOKEN the action left, before any later step runs
       # repository scripts. That is defence in depth: at this pin persist_github_token defaults to false,
       # so the token stays in the action's own process. mise-action itself evaluates the checked-out

@@ -62,7 +62,6 @@ gate_enter_committing_tree "${BASH_SOURCE[0]}" "$@"
 printf 'root=%s\\n' "$ROOT"
 printf 'args=%s\\n' "$*"
 if [[ "${BASH_SOURCE[0]##*/}" == pre-push ]]; then while read -r line; do printf 'ref=%s\\n' "$line"; done; exit 0; fi
-PATH="$ROOT/tools:$PATH"
 gate_secrets_scan_staged
 ''')
             path.chmod(0o755)
@@ -75,6 +74,10 @@ if git diff --cached --text | grep -q REPO_FIXTURE_SECRET; then
 fi
 ''')
         scanner.chmod(0o755)
+        # gate-lib asks its tree's scripts/gitleaks.sh for the scanner; here that is the fixture scanner.
+        (self.root / 'scripts').mkdir()
+        (self.root / 'scripts/gitleaks.sh').write_text(
+            '#!/usr/bin/env bash\nprintf \'%s/tools/gitleaks\\n\' "$(cd "$(dirname "$0")/.." && pwd -P)"\n')
         (self.root / 'content.txt').write_text('baseline\n')
         self.git('add', '-A')
         self.git('-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'fixture baseline')
@@ -290,7 +293,11 @@ class Setup(unittest.TestCase):
         root = tmp / 'repo'
         (root / 'scripts').mkdir(parents=True)
         shutil.copy2(SOURCE / 'scripts/setup-agent-environment.sh', root / 'scripts/setup-agent-environment.sh')
+        shutil.copy2(SOURCE / 'scripts/gitleaks.sh', root / 'scripts/gitleaks.sh')
         (root / '.mise.toml').write_text('[tools]\nuv = "0.12.22"\n')
+        # Setup fetches the pinned Gitleaks; fill this machine's cache once and let the fixture reuse it.
+        cache = os.environ.get('XDG_CACHE_HOME') or str(Path.home() / '.cache')
+        subprocess.run(['bash', str(SOURCE / 'scripts/gitleaks.sh')], check=True, capture_output=True)
         shims = tmp / 'mise data' / 'shims'
         bin_dir = tmp / 'bin'
         bin_dir.mkdir()
@@ -304,7 +311,8 @@ class Setup(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith(('GIT_', 'MISE_', 'PYTHON', 'XDG_'))}
         env_file = tmp / 'session-env.sh'
         env.update(HOME=str(tmp), PATH=_fixture_path(bin_dir), GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1',
-                   CLAUDE_ENV_FILE=str(env_file), FIXTURE_MISE_LOG=str(tmp / 'mise.jsonl'), FIXTURE_SHIMS=str(shims))
+                   CLAUDE_ENV_FILE=str(env_file), FIXTURE_MISE_LOG=str(tmp / 'mise.jsonl'), FIXTURE_SHIMS=str(shims),
+                   XDG_CACHE_HOME=cache)
         subprocess.run(['git', 'init', '-q', str(root)], env=env, check=True)
         return dict(tmp=tmp, root=root, env=env, env_file=env_file, shims=shims, mise_log=tmp / 'mise.jsonl',
                     command=[_bash(), str(root / 'scripts' / 'setup-agent-environment.sh')])
