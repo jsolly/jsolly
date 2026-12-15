@@ -41,7 +41,8 @@ repository has no inherited risk exceptions.
 
 The single required `CI / ci` job runs on `opened`, `synchronize`, and
 `reopened` pull request events for every author (including Dependabot) and on
-pushes to `main`. It runs a gitleaks range before any repository code, of the
+pushes to `main`. It runs a gitleaks range before any other repository code (only
+`scripts/gitleaks.sh`, which fetches the pinned scanner), of the
 history the change adds (on main, since the nearest green push). The full gate,
 later in that same job, runs offline zizmor, actionlint, gitleaks over
 `refs/remotes/origin/main..HEAD`, Semgrep `p/default` and OSV-Scanner. No
@@ -54,8 +55,8 @@ committing a workflow does not establish that setting.
 
 After review and merge, run the existing
 `bash scripts/setup-agent-environment.sh`. Setup points Git at the tracked
-hooks and installs the `mise.lock` gitleaks, uv and OSV
-([pinned tools](development.md#pinned-tools)). Python scanner versions are pinned
+hooks, installs the `mise.lock` uv and OSV and fetches the pinned gitleaks from
+`scripts/gitleaks.sh` ([pinned tools](development.md#pinned-tools)). Python scanner versions are pinned
 in the trusted runner and resolved through uvx when invoked. Network access is
 needed for initial tool resolution, Semgrep rules and OSV advisory queries.
 Unavailable tools fail the relevant check. Semgrep and OSV service failures fail

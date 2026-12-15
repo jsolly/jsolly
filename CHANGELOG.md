@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-15
+
+- Fetch the pinned Gitleaks from `scripts/gitleaks.sh` (a copy of the dotagents starter) instead of mise, as John agreed ("2 - Agree"). Both hooks, the full gate and CI's range scan run that one pinned, checksummed release, so a fresh cloud session can push through the real pre-push hook without mise; gitleaks leaves `.mise.toml`, `mise.lock` and the CI mise-action install. CI's range scan no longer reads its pin from `mise.lock`, so `tests/ci-secrets-scan.test.ts` (which checked that reader) is retired; `tests/pinned-gitleaks.test.ts` covers the version and the checksum refusal, and the mise-action checks move to `tests/ci-mise-action.test.ts`. AGENTS.md gains the scenario-test rules.
+
 ## 2026-12-10
 
 - Apply the security-scanner stage plan (John, 2026-12-10). A commit still runs the offline staged gitleaks scan inside `gate_begin_commit` (`gitleaks git --pre-commit --staged`). Pre-push stays the outgoing range scan and does not run Semgrep or OSV-Scanner. `npm run gate` now also runs Semgrep `p/default`, the OSV-Scanner lockfile scan, and `gate_secrets_scan_unpushed` (gitleaks over `refs/remotes/origin/main..HEAD`, the same log options as CI's pull-request range). This repository has no CloudFormation, so Checkov is not added. Trivy stays excluded. `Security / security` already runs `python3 -I gate/security-scan.py ci`, so `ci.yml` gains no separate Semgrep step. The `ci` job installs osv-scanner because `npm run gate` now runs that scan there too.

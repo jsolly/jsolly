@@ -32,7 +32,7 @@ that the gate ran. No setup command deploys the application or infrastructure.
 
 ## Pinned tools
 
-`.mise.toml` and `mise.lock` pin Node, uv, gitleaks and OSV-Scanner. Setup runs
+`.mise.toml` and `mise.lock` pin Node, uv and OSV-Scanner. Setup runs
 `mise install --locked`. The hooks and `gate/run.sh` call `gate_use_mise_tools`
 in `gate/gate-lib.sh`: it puts each named tool's install directory
 (`mise bin-paths`) first on PATH, so test fixtures in other directories run the
@@ -42,6 +42,17 @@ version; it never falls back to another copy on PATH. It trusts the gated
 tree's `.mise.toml` for those calls, so a new linked worktree needs no
 `mise trust`. Interactive shells get the tools from mise's shims or activation.
 
+Gitleaks is pinned in `scripts/gitleaks.sh` instead, so the secret scans need no
+mise and a fresh cloud session can push through the real pre-push hook. The script
+prints the path of the pinned release, downloading it on first use from its fixed
+GitHub release URL (no API lookup), checking its SHA-256 for this platform and
+caching it under `~/.cache/pinned-gitleaks`. `gate_gitleaks_scan` in
+`gate/gate-lib.sh` runs only that binary, never another gitleaks on PATH, and
+fails when it cannot be fetched or verified. Setup fetches it once so a blocked
+download shows there. The script started as a byte copy of the dotagents
+`new-solly-repo` starter; this repository owns its copy and bumps its version and
+checksums there.
+
 CI installs the same pins with `jdx/mise-action`,
 `add_shims_to_path: false` and `cache: false`; the action puts each tool's
 install directory on PATH. The next step clears any `MISE_GITHUB_TOKEN` the
@@ -50,12 +61,11 @@ defaults to false, so the token stays in the action's own process), before any
 later step runs repository scripts. mise-action itself evaluates the checked-out
 `.mise.toml` while the job token is in that process (on a fork PR, the fork's
 file), so no job that runs mise-action has a write scope or `id-token: write`.
-The CI job's range secrets scan downloads gitleaks only from the official
-release URL of the `mise.lock` version and checks the archive against the
-`mise.lock` checksum before it installs the binary;
-`tests/ci-secrets-scan.test.ts` checks that it reads both from `mise.lock`, and
-that every mise-action step runs uncached without shims and is followed by the
-token clear.
+The CI job's range secrets scan gets gitleaks from `scripts/gitleaks.sh`, the
+same pinned, checksummed release the hooks use; `tests/pinned-gitleaks.test.ts`
+checks that the script delivers the pinned version and refuses a download whose
+checksum does not match. `tests/ci-mise-action.test.ts` checks that every
+mise-action step runs uncached without shims and is followed by the token clear.
 
 ## Commit checks and the full gate
 
@@ -140,8 +150,10 @@ coverage and remaining human installation steps.
 ## TypeScript push-policy tests
 
 `npm test` runs Vitest against the tracked `.git-hooks/pre-push` in isolated Git
-fixtures. Network-tool stand-ins fail if the hook attempts Semgrep, OSV, or a
-reachability probe. The suite also verifies real gitleaks history and redaction.
+fixtures. Network-tool stand-ins fail if the hook attempts Semgrep, OSV, a
+reachability probe or a download (it reuses the cached pinned gitleaks). The suite
+also verifies real gitleaks history and redaction, and that a gitleaks on PATH
+cannot stand in for the pinned one.
 `npm run check:ts` uses `config/typescript/tooling.json` for strict checking.
 The TypeScript check runs on each commit and in the full gate; Vitest runs in the full gate. The existing Python and
 math compatibility tests remain in that gate.

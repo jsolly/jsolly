@@ -56,24 +56,29 @@ gate__on_commit_err() {
   echo "✗ pre-commit gate failed — commit aborted (use 'git commit -n' only to bypass a WIP commit; CI still gates the push)" >&2
 }
 
-# Use only the built-in rules of the gitleaks release mise.lock pins. Branch config, ignore files and
+# scripts/gitleaks.sh in this gate-lib's own tree prints the pinned, checksummed Gitleaks, downloading
+# it on first use, so the hooks need no mise and never run another gitleaks on PATH.
+GATE_GITLEAKS="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/scripts/gitleaks.sh"
+
+# Use only the built-in rules of the pinned gitleaks release. Branch config, ignore files and
 # inline allow comments cannot suppress the repository's required secret checks.
 gate_gitleaks_scan() (
-  local config scratch
+  local config scratch scanner
   if [[ -e .gitleaksignore || -L .gitleaksignore ]]; then
     echo 'Repository .gitleaksignore is unsupported by required secret checks' >&2
     exit 1
   fi
+  scanner="$(bash "$GATE_GITLEAKS")" || { echo '✗ could not get the pinned, verified Gitleaks; the scan stops' >&2; exit 1; }
   scratch="$(mktemp -d)" || exit 1
   config="$scratch/default.toml"
   trap 'rm -rf "$scratch"' EXIT
   printf '[extend]\nuseDefault = true\n' > "$config"
-  gitleaks "$@" --config "$config" --gitleaks-ignore-path /dev/null --ignore-gitleaks-allow
+  "$scanner" "$@" --config "$config" --gitleaks-ignore-path /dev/null --ignore-gitleaks-allow
 )
 
 # Staged secrets scan: gitleaks over the index (what the commit will capture), not a
 # ref range. `--pre-commit --staged` is gitleaks' documented pre-commit mode ("scan
-# staged commits"). Fails loudly if gitleaks is not on PATH.
+# staged commits"). Fails loudly if the pinned gitleaks cannot be fetched.
 # That mode runs `git diff --staged` itself and takes no git options, so a path .gitattributes marks
 # -diff, or one holding a NUL byte, reached it as "Binary files differ" and went unread. CI's range
 # scan passes --text; here git reads attributes from a tree whose only .gitattributes is `* diff`,
@@ -256,9 +261,10 @@ run_step() { # run_step "label" cmd [args...]
 }
 
 # === Bash floor on entrypoints ===================================================
-# Sourced helpers and CI-only scripts are exempt by explicit repository path.
+# Sourced helpers and CI-only scripts are exempt by explicit repository path, and so is
+# scripts/gitleaks.sh, which keeps the dotagents starter's own wording of the floor line.
 # Setup and hook launchers must carry the normal first-command floor.
-GATE_BASH_FLOOR_EXEMPTIONS=(gate/gate-lib.sh scripts/check-actions.sh scripts/ci-verified-tree.sh)
+GATE_BASH_FLOOR_EXEMPTIONS=(gate/gate-lib.sh scripts/check-actions.sh scripts/ci-verified-tree.sh scripts/gitleaks.sh)
 GATE_BASH_FLOOR_LINE='((BASH_VERSINFO[0] >= '"$GATE_BASH_MIN"')) || { echo "✗ $0 requires Bash >= '"$GATE_BASH_MIN"', not $BASH_VERSION. Fix: brew install bash; open a fresh shell and rerun repository setup." >&2; exit 1; }'
 
 # Print why <file> (tracked at repo-relative <rel>) breaks the floor, or nothing. A file with a
@@ -329,7 +335,7 @@ gate_check_bash_floor() { # [<exempt glob>…]
 }
 
 # === Pinned tools ===============================================================
-# .mise.toml and mise.lock pin node, uv, gitleaks and osv-scanner. Put each named tool's mise install
+# .mise.toml and mise.lock pin node, uv and osv-scanner (scripts/gitleaks.sh pins gitleaks). Put each named tool's mise install
 # directory first on PATH, so the commands the gate runs anywhere, test fixtures in temporary
 # directories included, get the locked version, and nothing else from mise joins PATH. A tool that
 # .mise.toml does not pin, or that is not installed, fails loudly instead of falling through to

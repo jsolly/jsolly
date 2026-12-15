@@ -16,7 +16,7 @@ source "$root/gate/gate-lib.sh"
 phase="${1:-}"
 [[ "$phase" == commit || "$phase" == full ]] || { echo "usage: bash gate/run.sh commit|full" >&2; exit 2; }
 cd "$root"
-gate_use_mise_tools node uv gitleaks
+gate_use_mise_tools node uv
 
 run_step "bash floor" gate_check_bash_floor   # every Bash entrypoint refuses Bash < 5
 run_step "workflow security" python3 -I gate/security-scan.py commit
