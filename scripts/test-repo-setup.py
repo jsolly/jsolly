@@ -297,7 +297,8 @@ class Setup(unittest.TestCase):
         (root / '.mise.toml').write_text('[tools]\nuv = "0.12.22"\n')
         # Setup fetches the pinned Gitleaks; fill this machine's cache once and let the fixture reuse it.
         cache = os.environ.get('XDG_CACHE_HOME') or str(Path.home() / '.cache')
-        subprocess.run(['bash', str(SOURCE / 'scripts/gitleaks.sh')], check=True, capture_output=True)
+        filled = subprocess.run(['bash', str(SOURCE / 'scripts/gitleaks.sh')], text=True, capture_output=True)
+        self.assertEqual(filled.returncode, 0, filled.stderr)
         shims = tmp / 'mise data' / 'shims'
         bin_dir = tmp / 'bin'
         bin_dir.mkdir()
