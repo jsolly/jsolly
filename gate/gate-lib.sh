@@ -68,7 +68,7 @@ gate_gitleaks_scan() (
     echo 'Repository .gitleaksignore is unsupported by required secret checks' >&2
     exit 1
   fi
-  scanner="$(bash "$GATE_GITLEAKS")" || { echo '✗ could not get the pinned, verified Gitleaks; the scan stops' >&2; exit 1; }
+  scanner="$("$BASH" "$GATE_GITLEAKS")" || { echo '✗ could not get the pinned, verified Gitleaks; the scan stops' >&2; exit 1; }
   scratch="$(mktemp -d)" || exit 1
   config="$scratch/default.toml"
   trap 'rm -rf "$scratch"' EXIT

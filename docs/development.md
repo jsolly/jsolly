@@ -46,7 +46,8 @@ Gitleaks is pinned in `scripts/gitleaks.sh` instead, so the secret scans need no
 mise and a fresh cloud session can push through the real pre-push hook. The script
 prints the path of the pinned release, downloading it on first use from its fixed
 GitHub release URL (no API lookup), checking its SHA-256 for this platform and
-caching it under `~/.cache/pinned-gitleaks`. `gate_gitleaks_scan` in
+caching it under `$XDG_CACHE_HOME/pinned-gitleaks` (default
+`~/.cache/pinned-gitleaks`). `gate_gitleaks_scan` in
 `gate/gate-lib.sh` runs only that binary, never another gitleaks on PATH, and
 fails when it cannot be fetched or verified. Setup fetches it once so a blocked
 download shows there. The script started as a byte copy of the dotagents
