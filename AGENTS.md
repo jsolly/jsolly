@@ -6,7 +6,7 @@ Ship profile: `gate-only`
 
 **Integration: branch → reviewed PR → merge on green `CI / ci`.** Follow [local release instructions](docs/development.md). Agents never push to `main`, change rulesets, or admin-merge.
 
-The agent that opens a pull request owns it: it opens ready work as non-draft and arms native squash auto-merge on the reviewed head with its own session (`gh pr merge <n> --auto --squash --match-head-commit <sha>`, per dotagents `rules/pr-auto-merge.md`). GitHub merges it once the required `ci` check passes. Convert it to a draft or run `gh pr merge --disable-auto` to hold it. Dependabot pull requests are never armed unless John asks.
+The agent that opens a pull request owns it: it opens ready work as non-draft and arms native squash auto-merge on the reviewed head with its own session (`gh pr merge <n> --auto --squash --match-head-commit <sha>`, per dotagents `rules/pr-auto-merge.md`). GitHub merges it once the required `ci` check passes. Convert it to a draft or run `gh pr merge --disable-auto` to hold it. Dependabot PRs auto-merge once `ci` passes (dependabot-auto-merge.yml). Agents still don't rebase or re-run them by hand: that saves CI minutes.
 
 Local gate before push: `npm run gate` (the full gate: the commit checks over the whole tree, then the slow suites; CI runs it too).
 
@@ -83,6 +83,12 @@ Dependabot pull requests run the same single required `ci` job as every other
 pull request on `opened`, `synchronize`, and `reopened`: the full repository gate.
 There is no `labeled` deferral or `ow-ci` label gate. Skipped or absent checks
 never authorize a dependency merge.
+
+Dependabot opens at most one grouped pull request per ecosystem (npm,
+github-actions) each month, plus a separate security group so security updates
+still land fast. Dependabot PRs auto-merge once `ci` passes
+(dependabot-auto-merge.yml). Agents still don't rebase or re-run them by hand:
+that saves CI minutes.
 
 ## Configuration
 
