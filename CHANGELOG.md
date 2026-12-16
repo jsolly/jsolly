@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-16
+
+- Remove the security scanners and the verified-tree reuse, as John chose ("Plan 2"): in four weeks of CI history they failed builds for non-bugs and caught no real secret or vulnerability here. Gone: Gitleaks (the pre-commit staged scan, `.git-hooks/pre-push`, the full gate's range scan, CI's `Secrets scan (range)`, `scripts/gitleaks.sh` and setup's fetch), zizmor, Semgrep and OSV-Scanner (`gate/security-scan.py`, the osv-scanner pin in `.mise.toml` and `mise.lock`), and `scripts/ci-verified-tree.sh` with its upload step. CI now runs only on pull requests and manual dispatch, like dotagents: nothing deploys, and without the Gitleaks anchor or tree reuse a main push run only repeated the PR's gate. Removed tests: `tests/pinned-gitleaks.test.ts`, `tests/pre-push.test.ts`, `tests/scanner-stages.test.ts`, `scripts/test-security-scan.py` and the setup suite's staged-scan and pre-push cases; the committing-tree hand-over test now runs through pre-commit. `docs/security-scanning.md` is retired. GitHub push protection and Dependabot alerts stay John's repository settings. In an existing clone, nothing needs rerunning; the cached Gitleaks under `~/.cache/pinned-gitleaks` is unused and can be deleted.
+
 ## 2026-12-15
 
 - Fetch the pinned Gitleaks from `scripts/gitleaks.sh` (a copy of the dotagents starter) instead of mise, as John agreed ("2 - Agree"). Both hooks, the full gate and CI's range scan run that one pinned, checksummed release, so a fresh cloud session can push through the real pre-push hook without mise; gitleaks leaves `.mise.toml`, `mise.lock` and the CI mise-action install. CI's range scan no longer reads its pin from `mise.lock`, so `tests/ci-secrets-scan.test.ts` (which checked that reader) is retired; `tests/pinned-gitleaks.test.ts` covers the version and the checksum refusal, and the mise-action checks move to `tests/ci-mise-action.test.ts`. AGENTS.md gains the scenario-test rules.

@@ -10,7 +10,7 @@ fresh Linux setup provisions a pinned, checksum-verified public mise binary in
 `/usr/local/bin`, using noninteractive sudo only when needed. The repository's `.mise.toml`
 owns its tool pins, Node included; `mise.lock` records each tool's download URL and checksum per
 platform so installs need no GitHub API lookup. Setup runs `mise install --locked`, and `.mise.toml` sets `locked = true`, so a tool missing from `mise.lock` fails with "is not in the lockfile" instead of falling back to that lookup, which proxied cloud sessions refuse. Locked installs work only on the platforms in `lockfile_platforms` in `.mise.toml`; to add a host platform, add it there and rerun `mise lock`. mise also applies locked mode to your global tools when setup runs `mise install --locked` here, so any global tool not recorded in your own `~/.config/mise/mise.lock` fails it, installed or not; add `locked_scopes = ["project"]` under `[settings]` in your own `~/.config/mise/config.toml` to keep it to project tools. To bump a pin, edit `.mise.toml`, run `mise lock` and
-commit both files. After `mise lock` and before committing, delete the `provenance.slsa` subtables under `tools.osv-scanner` in `mise.lock`: its Aqua registry entry names no signer, so mise refuses to install from them (seen with mise 2026.9.16 and 2026.10.14). Checksums and URLs still pin the download, and `scripts/test-security-scan.py` fails the gate if the subtables return. Recheck the registry on each osv-scanner bump; if it now names a signer, keep the subtables and remove `test_mise_lock_records_no_slsa_provenance_for_osv_scanner`. On a reviewed fresh `origin/main` checkout run:
+commit both files. On a reviewed fresh `origin/main` checkout run:
 
 ```bash
 bash scripts/setup-agent-environment.sh
@@ -32,7 +32,7 @@ that the gate ran. No setup command deploys the application or infrastructure.
 
 ## Pinned tools
 
-`.mise.toml` and `mise.lock` pin Node, uv and OSV-Scanner. Setup runs
+`.mise.toml` and `mise.lock` pin Node and uv. Setup runs
 `mise install --locked`. The hooks and `gate/run.sh` call `gate_use_mise_tools`
 in `gate/gate-lib.sh`: it puts each named tool's install directory
 (`mise bin-paths`) first on PATH, so test fixtures in other directories run the
@@ -42,18 +42,6 @@ version; it never falls back to another copy on PATH. It trusts the gated
 tree's `.mise.toml` for those calls, so a new linked worktree needs no
 `mise trust`. Interactive shells get the tools from mise's shims or activation.
 
-Gitleaks is pinned in `scripts/gitleaks.sh` instead, so the secret scans need no
-mise and a fresh cloud session can push through the real pre-push hook. The script
-prints the path of the pinned release, downloading it on first use from its fixed
-GitHub release URL (no API lookup), checking its SHA-256 for this platform and
-caching it under `$XDG_CACHE_HOME/pinned-gitleaks` (default
-`~/.cache/pinned-gitleaks`). `gate_gitleaks_scan` in
-`gate/gate-lib.sh` runs only that binary, never another gitleaks on PATH, and
-fails when it cannot be fetched or verified. Setup fetches it once so a blocked
-download shows there. The script started as a byte copy of the dotagents
-`new-solly-repo` starter; this repository owns its copy and bumps its version and
-checksums there.
-
 CI installs the same pins with `jdx/mise-action`,
 `add_shims_to_path: false` and `cache: false`; the action puts each tool's
 install directory on PATH. The next step clears any `MISE_GITHUB_TOKEN` the
@@ -62,32 +50,25 @@ defaults to false, so the token stays in the action's own process), before any
 later step runs repository scripts. mise-action itself evaluates the checked-out
 `.mise.toml` while the job token is in that process (on a fork PR, the fork's
 file), so no job that runs mise-action has a write scope or `id-token: write`.
-The CI job's range secrets scan gets gitleaks from `scripts/gitleaks.sh`, the
-same pinned, checksummed release the hooks use; `tests/pinned-gitleaks.test.ts`
-checks that the script delivers the pinned version and refuses a download whose
-checksum does not match. `tests/ci-mise-action.test.ts` checks that every
+`tests/ci-mise-action.test.ts` checks that every
 mise-action step runs uncached without shims and is followed by the token clear.
 
 ## Commit checks and the full gate
 
-`gate/run.sh` holds the checks. `.git-hooks/pre-commit` runs the staged gitleaks
-scan, lints Markdown when the commit stages some, then runs `gate/run.sh commit`:
-the Bash floor, zizmor, actionlint with ShellCheck and the TypeScript check, a few
-seconds in all. A docs-only commit stops after the Markdown lint
+`gate/run.sh` holds the checks. `.git-hooks/pre-commit` lints Markdown when the
+commit stages some, then runs `gate/run.sh commit`: the Bash floor, actionlint
+with ShellCheck and the TypeScript check, a few seconds in all. A docs-only commit stops after the Markdown lint
 (`FLEET_DOC_FAST=0 git commit` runs the checks anyway). `npm run gate` runs
-`gate/run.sh full`: the same checks over the whole tree, then gitleaks over
-`refs/remotes/origin/main..HEAD`, Semgrep `p/default`, the OSV-Scanner lockfile
-scan, the Markdown lint, Vitest and the Python suites. Semgrep and OSV-Scanner
-stay off the commit hook and off pre-push: both fail closed when semgrep.dev or
-api.osv.dev cannot be reached. `/ship` runs the full gate before a push and CI
-runs it on every change, so every step runs in CI. See
-[repository security checks](security-scanning.md).
+`gate/run.sh full`: the same checks over the whole tree, then the Markdown lint,
+Vitest and the Python suites. `/ship` runs the full gate before a push and CI
+runs it on every pull request, so every step runs in CI. The repository runs no
+secret, source or dependency scanners (John, 2026-12-16); GitHub's push
+protection and Dependabot alerts are repository settings John owns.
 
 ## Git hooks
 
 Local agents are trusted. Setup runs `git config --local core.hooksPath .git-hooks`,
-so Git runs `.git-hooks/pre-commit` and `.git-hooks/pre-push` straight from the
-working tree, with no snapshot, digest or approval. The path is relative, so each
+so Git runs `.git-hooks/pre-commit` straight from the working tree, with no snapshot, digest or approval. The path is relative, so each
 linked worktree runs its own hooks; setup gives a worktree-scoped `core.hooksPath`
 the same value, and fails loudly if a dependency install changed it. Claude desktop
 writes the primary's value, made absolute, into each linked worktree
@@ -145,16 +126,9 @@ Repository instructions and access rules are maintained here. Personal home
 configuration and optional global skills remain separate and are not installed,
 removed or overwritten by repo setup.
 
-See [repository security checks](security-scanning.md) for local scanning, CI
-coverage and remaining human installation steps.
+## TypeScript tests
 
-## TypeScript push-policy tests
-
-`npm test` runs Vitest against the tracked `.git-hooks/pre-push` in isolated Git
-fixtures. Network-tool stand-ins fail if the hook attempts Semgrep, OSV, a
-reachability probe or a download (it reuses the cached pinned gitleaks). The suite
-also verifies real gitleaks history and redaction, and that a gitleaks on PATH
-cannot stand in for the pinned one.
+`npm test` runs the Vitest scenarios in `tests/`.
 `npm run check:ts` uses `config/typescript/tooling.json` for strict checking.
 The TypeScript check runs on each commit and in the full gate; Vitest runs in the full gate. The existing Python and
 math compatibility tests remain in that gate.

@@ -32,26 +32,24 @@ npm run check:actions               # actionlint + shellcheck
 ## Git hooks
 
 This repo owns `gate/gate-lib.sh` and `.git-hooks/`. Setup sets `core.hooksPath` to the
-relative `.git-hooks`, so Git runs each checkout's pre-commit and pre-push straight from its
-own working tree, linked worktrees included. Local agents are trusted: there is no hook
-snapshot, digest or approval step. Pre-commit runs the staged gitleaks scan and the fast checks
-(`gate/run.sh commit`); the slow suites run in `npm run gate`. Pre-push is the ranged gitleaks
-scan only; Semgrep and OSV run in required CI, the backstop. Every gitleaks scan, CI's included,
-runs the pinned, checksummed release `scripts/gitleaks.sh` fetches, so pre-push needs no mise; the
-commit checks still need setup's mise tools. See [development and release](docs/development.md#git-hooks).
+relative `.git-hooks`, so Git runs each checkout's pre-commit straight from its own working
+tree, linked worktrees included. Local agents are trusted: there is no hook snapshot, digest or
+approval step. Pre-commit runs the fast checks (`gate/run.sh commit`); the slow suites run in
+`npm run gate`. There is no pre-push hook. The repository runs no secret, source or dependency
+scanners (John, 2026-12-16). See [development and release](docs/development.md#git-hooks).
 
 ## Tests
 
 Every test is a scenario test: it names a behavior John, an agent or a caller would notice and
 fails if that behavior breaks. A scenario is not necessarily end to end: enter at the cheapest real
-point that exercises the behavior. Here that is usually a tracked hook, `scripts/gitleaks.sh`, a
-gate step or a README check run the way an agent or CI runs it, against a throwaway Git fixture,
+point that exercises the behavior. Here that is usually a tracked hook, a gate step, setup or a
+README check run the way an agent or CI runs it, against a throwaway Git fixture,
 checking what they would see: the exit status and the message printed. Tricky logic gets a scenario
 too, entered at the function its caller uses.
 
 - Vitest scenarios live in `tests/`; the Python suites are `scripts/test-*.py`.
-- Test the happy path, plus a gate refusing what it exists to refuse (a leaked secret, a download
-  that fails its checksum). Inject a fault only where the failure would otherwise go unnoticed.
+- Test the happy path, plus a gate refusing what it exists to refuse (a download that fails its
+  checksum, an unverifiable README link). Inject a fault only where the failure would otherwise go unnoticed.
 - Use a stand-in only for an external service the suite can't reach; don't pin configuration values.
 - Expectations come from source data (the README, fixtures, pinned versions), never from the code
   under test.
@@ -79,21 +77,12 @@ No AWS resources or deployment. Cloud setup installs repo-pinned public tools
 and hooks without AWS login. Separately authorized native AWS reads follow
 [development access](docs/development.md#infrastructure-and-access).
 
-## Verified-tree CI
-
-PRs run the full CI suite. Post-merge CI reuses a successful PR run only when
-its recorded checkout tree exactly matches the landed tree, using
-the repo-owned `scripts/ci-verified-tree.sh`. Missing proof runs full CI;
-manual runs always validate. Job names and deployment triggers stay intact.
-Canonical contract: [local CI helper](scripts/ci-verified-tree.sh).
-
 ## Dependabot CI
 
 Dependabot pull requests run the same single required `ci` job as every other
-pull request on `opened`, `synchronize`, and `reopened`. That job runs the
-range secrets scan and the full repository gate (including zizmor, actionlint,
-Semgrep, and OSV-Scanner). There is no `labeled` deferral or `ow-ci` label
-gate. Skipped or absent checks never authorize a dependency merge.
+pull request on `opened`, `synchronize`, and `reopened`: the full repository gate.
+There is no `labeled` deferral or `ow-ci` label gate. Skipped or absent checks
+never authorize a dependency merge.
 
 ## Configuration
 
