@@ -97,10 +97,11 @@ with its own session: `gh pr merge <n> --auto --squash --match-head-commit <sha>
 (dotagents `rules/pr-auto-merge.md`). GitHub merges once the required `ci`
 check passes on that head. The merge is attributed to the agent's
 account, so the normal `push` workflows run. Hold a pull request by converting
-it to a draft or running `gh pr merge --disable-auto`. Dependabot pull requests
-are never armed unless John asks. Repository auto-merge stays enabled. Rulesets
-are unchanged. Optional personal review skills may help, but they are not
-prerequisites for this flow.
+it to a draft or running `gh pr merge --disable-auto`. Dependabot PRs
+auto-merge once `ci` passes (dependabot-auto-merge.yml). Agents still don't
+rebase or re-run them by hand: that saves CI minutes. Repository auto-merge
+stays enabled. Rulesets are unchanged. Optional personal review skills may help,
+but they are not prerequisites for this flow.
 
 Preserve existing code-only Deploy, production-main-only Vercel and opt-in Preview
 rules. Never trigger a preview merely to validate this migration. Verify the
