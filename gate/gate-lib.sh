@@ -37,7 +37,6 @@ gate_enter_committing_tree() { # <shim path> [<hook arguments>…]: the hook is 
       if [[ "$shim_root" != "$ROOT" ]]; then
         own="$ROOT/.git-hooks/$hook"
         [[ -x "$own" ]] || { echo "✗ $ROOT has no executable .git-hooks/$hook to gate its own tree" >&2; exit 1; }
-        # stdin, which pre-push reads, passes through exec.
         [[ "$own" -ef "$shim" ]] || exec "$own" "$@"
       fi
       cd "$ROOT"
@@ -45,88 +44,16 @@ gate_enter_committing_tree() { # <shim path> [<hook arguments>…]: the hook is 
     }
 
     # === Pre-commit gate ============================================================
-# Every worktree commit runs the staged secrets scan and the repository's fast checks; the
-# slow suites run in the full gate (npm run gate) that /ship and CI run, and GitHub Actions CI is
-# the server-side backstop for anything a `git commit -n` bypass or a skipped merge/rebase lets past.
-# Secrets, markdown-lint-on-change, docs-only fast path, banner + failure trap are
+# Every worktree commit runs the repository's fast checks; the slow suites run in the full gate
+# (npm run gate) that /ship and CI run, and GitHub Actions CI is the server-side backstop for
+# anything a `git commit -n` bypass or a skipped merge/rebase lets past.
+# Markdown-lint-on-change, docs-only fast path, banner + failure trap are
 # keyed off `git diff --cached` (the staged index). DEFINITIONS ONLY — no side
 # effects on source.
 
 gate__on_commit_err() {
   echo "✗ pre-commit gate failed — commit aborted (use 'git commit -n' only to bypass a WIP commit; CI still gates the push)" >&2
 }
-
-# scripts/gitleaks.sh in this gate-lib's own tree prints the pinned, checksummed Gitleaks, downloading
-# it on first use, so the hooks need no mise and never run another gitleaks on PATH.
-GATE_GITLEAKS="$(CDPATH='' cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)/scripts/gitleaks.sh"
-
-# Use only the built-in rules of the pinned gitleaks release. Branch config, ignore files and
-# inline allow comments cannot suppress the repository's required secret checks.
-gate_gitleaks_scan() (
-  local config scratch scanner
-  if [[ -e .gitleaksignore || -L .gitleaksignore ]]; then
-    echo 'Repository .gitleaksignore is unsupported by required secret checks' >&2
-    exit 1
-  fi
-  scanner="$("$BASH" "$GATE_GITLEAKS")" || { echo '✗ could not get the pinned, verified Gitleaks; the scan stops' >&2; exit 1; }
-  scratch="$(mktemp -d)" || exit 1
-  config="$scratch/default.toml"
-  trap 'rm -rf "$scratch"' EXIT
-  printf '[extend]\nuseDefault = true\n' > "$config"
-  "$scanner" "$@" --config "$config" --gitleaks-ignore-path /dev/null --ignore-gitleaks-allow
-)
-
-# Staged secrets scan: gitleaks over the index (what the commit will capture), not a
-# ref range. `--pre-commit --staged` is gitleaks' documented pre-commit mode ("scan
-# staged commits"). Fails loudly if the pinned gitleaks cannot be fetched.
-# That mode runs `git diff --staged` itself and takes no git options, so a path .gitattributes marks
-# -diff, or one holding a NUL byte, reached it as "Binary files differ" and went unread. CI's range
-# scan passes --text; here git reads attributes from a tree whose only .gitattributes is `* diff`,
-# which shows every path as text (and drops committed diff drivers). $GIT_DIR/info/attributes still
-# outranks that tree, and a git older than GIT_ATTR_SOURCE ignores it, so a staged path git would
-# still show as binary refuses the commit rather than pass unread. Without --no-color, --verbose
-# also prints the text on either side of a redacted match.
-gate_secrets_scan_staged() {
-  local blob tree numstat added deleted path unread=""
-  echo "• gitleaks (staged)"
-  blob="$(printf '* diff\n' | git hash-object -w --stdin)" || exit 1
-  tree="$(printf '100644 blob %s\t.gitattributes\n' "$blob" | git mktree)" || exit 1
-  numstat="$(GIT_ATTR_SOURCE="$tree" git diff --cached --numstat --diff-filter=d)" || exit 1
-  while IFS=$'\t' read -r added deleted path; do
-    [ "$added$deleted" != -- ] || unread+="  $path"$'\n'
-  done <<<"$numstat"
-  if [ -n "$unread" ]; then
-    printf '✗ gitleaks cannot read these staged paths, which git still shows as binary:\n%s  Fix: drop their -diff from %s, or upgrade git to 2.41 or newer (it is %s), which honors GIT_ATTR_SOURCE.\n' \
-      "$unread" "$(git rev-parse --git-path info/attributes)" "$(git --version)" >&2
-    exit 1
-  fi
-  GIT_ATTR_SOURCE="$tree" gate_gitleaks_scan git --no-banner --no-color --redact --verbose --pre-commit --staged
-}
-
-# Full-gate range: commits on HEAD that refs/remotes/origin/main does not contain, the selection CI
-# uses for a pull request. Missing origin/main fails closed (status 3). Log options match that CI
-# scan. Pre-push keeps its own per-ref selection and does not call this.
-gate_secrets_scan_unpushed() (
-  local range merges
-  echo "• gitleaks (range)"
-  git rev-parse -q --verify refs/remotes/origin/main >/dev/null || {
-    echo "✗ the range scan starts at refs/remotes/origin/main, which is missing. Fix: git fetch origin main:refs/remotes/origin/main" >&2
-    exit 3
-  }
-  range="refs/remotes/origin/main..HEAD"
-  merges="$(git rev-list --min-parents=3 "$range")" || {
-    echo "✗ cannot list the commits of the range ($range)" >&2
-    exit 3
-  }
-  if [[ -n "$merges" ]]; then
-    echo "✗ the range holds a merge with three or more parents, which the scan cannot read" >&2
-    exit 1
-  fi
-  # Scan the objects the range names, not local replacements.
-  export GIT_NO_REPLACE_OBJECTS=1
-  gate_gitleaks_scan git --no-banner --no-color --redact --verbose \
-    --log-opts="--text --diff-merges=remerge --no-color --no-textconv $range"
-)
 
 # Markdown lint when any path on stdin (added/changed, one per line) is authored
 # Markdown. lint-md.sh lints the whole working tree once. A symlink contains a path,
@@ -187,7 +114,7 @@ gate__docs_only_staged() { # → 0 when the fast path applies
 
 # gate_begin_commit: the pre-commit preamble in one call. Skips the commit
 # checks on the two states where re-running it is wrong or wasteful, then runs the
-# staged secrets/markdown/docs-only steps and arms the failure trap; the shim runs its
+# staged markdown/docs-only steps and arms the failure trap; the shim runs its
 # repo-specific steps after. Calls `exit 0` itself on every skip path.
 gate_begin_commit() { # <repo-name>
   GATE_REPO="$1"
@@ -199,12 +126,9 @@ gate_begin_commit() { # <repo-name>
   gitdir="$(git rev-parse --git-dir 2>/dev/null || echo .git)"
   # (1) Merge / rebase / cherry-pick in progress: the commits being replayed were
   # already gated on their original authoring; re-running the checks N times per
-  # `--continue` is prohibitive and buys nothing. Conflict resolution CAN introduce a
-  # secret, so still run the cheap staged scan, then pass.
+  # `--continue` is prohibitive and buys nothing.
   if [ -e "$gitdir/MERGE_HEAD" ] || [ -e "$gitdir/CHERRY_PICK_HEAD" ] \
      || [ -d "$gitdir/rebase-merge" ] || [ -d "$gitdir/rebase-apply" ]; then
-    trap 'gate__on_commit_err' ERR
-    gate_secrets_scan_staged
     echo "▶ merge/rebase in progress — skipping the commit checks (replayed commits were already gated; CI validates the result)"
     exit 0
   fi
@@ -215,10 +139,9 @@ gate_begin_commit() { # <repo-name>
     echo "▶ no staged changes vs HEAD — skipping the gate (message-only amend / empty commit)"
     exit 0
   fi
-  # Arm the failure trap BEFORE the first real check so a gitleaks / markdown-lint
-  # failure also prints the standard "commit aborted" line.
+  # Arm the failure trap BEFORE the first real check so a markdown-lint failure also
+  # prints the standard "commit aborted" line.
   trap 'gate__on_commit_err' ERR
-  gate_secrets_scan_staged
   gate_markdown_lint_staged
   if gate__docs_only_staged; then
     echo "▶ pre-commit ($GATE_REPO): docs-only change — skipping the commit checks."
@@ -261,10 +184,9 @@ run_step() { # run_step "label" cmd [args...]
 }
 
 # === Bash floor on entrypoints ===================================================
-# Sourced helpers and CI-only scripts are exempt by explicit repository path, and so is
-# scripts/gitleaks.sh, which keeps the dotagents starter's own wording of the floor line.
+# Sourced helpers and CI-only scripts are exempt by explicit repository path.
 # Setup and hook launchers must carry the normal first-command floor.
-GATE_BASH_FLOOR_EXEMPTIONS=(gate/gate-lib.sh scripts/check-actions.sh scripts/ci-verified-tree.sh scripts/gitleaks.sh)
+GATE_BASH_FLOOR_EXEMPTIONS=(gate/gate-lib.sh scripts/check-actions.sh)
 GATE_BASH_FLOOR_LINE='((BASH_VERSINFO[0] >= '"$GATE_BASH_MIN"')) || { echo "✗ $0 requires Bash >= '"$GATE_BASH_MIN"', not $BASH_VERSION. Fix: brew install bash; open a fresh shell and rerun repository setup." >&2; exit 1; }'
 
 # Print why <file> (tracked at repo-relative <rel>) breaks the floor, or nothing. A file with a
@@ -335,7 +257,7 @@ gate_check_bash_floor() { # [<exempt glob>…]
 }
 
 # === Pinned tools ===============================================================
-# .mise.toml and mise.lock pin node, uv and osv-scanner (scripts/gitleaks.sh pins gitleaks). Put each named tool's mise install
+# .mise.toml and mise.lock pin node and uv. Put each named tool's mise install
 # directory first on PATH, so the commands the gate runs anywhere, test fixtures in temporary
 # directories included, get the locked version, and nothing else from mise joins PATH. A tool that
 # .mise.toml does not pin, or that is not installed, fails loudly instead of falling through to

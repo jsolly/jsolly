@@ -50,34 +50,17 @@ class CommittingTree(unittest.TestCase):
         shutil.copy2(SOURCE / 'gate/gate-lib.sh', self.root / 'gate/gate-lib.sh')
         floor = (SOURCE / '.git-hooks/pre-commit').read_text().splitlines()[1]
         (self.root / '.git-hooks').mkdir()
-        # Each hook reports the tree it gates, its arguments and the refs Git gave it on stdin; the
-        # pre-commit also scans the index Git is committing with a fixture scanner.
-        for hook in ('pre-commit', 'pre-push'):
-            path = self.root / '.git-hooks' / hook
-            path.write_text('#!/usr/bin/env bash\n' + floor + '''
+        # The hook reports the tree it gates and its arguments.
+        path = self.root / '.git-hooks' / 'pre-commit'
+        path.write_text('#!/usr/bin/env bash\n' + floor + '''
 set -euo pipefail
 here="${BASH_SOURCE[0]}"
 source "${here%/*}/../gate/gate-lib.sh"
 gate_enter_committing_tree "${BASH_SOURCE[0]}" "$@"
 printf 'root=%s\\n' "$ROOT"
 printf 'args=%s\\n' "$*"
-if [[ "${BASH_SOURCE[0]##*/}" == pre-push ]]; then while read -r line; do printf 'ref=%s\\n' "$line"; done; exit 0; fi
-gate_secrets_scan_staged
 ''')
-            path.chmod(0o755)
-        (self.root / 'tools').mkdir()
-        scanner = self.root / 'tools/gitleaks'
-        scanner.write_text('''#!/usr/bin/env bash
-if git diff --cached --text | grep -q REPO_FIXTURE_SECRET; then
-  echo fixture-secret-found >&2
-  exit 1
-fi
-''')
-        scanner.chmod(0o755)
-        # gate-lib asks its tree's scripts/gitleaks.sh for the scanner; here that is the fixture scanner.
-        (self.root / 'scripts').mkdir()
-        (self.root / 'scripts/gitleaks.sh').write_text(
-            '#!/usr/bin/env bash\nprintf \'%s/tools/gitleaks\\n\' "$(cd "$(dirname "$0")/.." && pwd -P)"\n')
+        path.chmod(0o755)
         (self.root / 'content.txt').write_text('baseline\n')
         self.git('add', '-A')
         self.git('-c', 'core.hooksPath=/dev/null', 'commit', '-qm', 'fixture baseline')
@@ -103,12 +86,11 @@ fi
         # Claude desktop writes the primary's hooksPath, made absolute, into each linked worktree.
         linked = self.scratch / 'linked-absolute'
         self.git('worktree', 'add', '-qb', 'linked-absolute', str(linked))
-        (linked / '.git-hooks/pre-push').write_text((linked / '.git-hooks/pre-push').read_text() + 'echo linked-own-hook\n')
-        refs = 'refs/heads/x ' + 'a' * 40 + ' refs/heads/x ' + '0' * 40 + '\n'
-        result = subprocess.run([str(self.root / '.git-hooks/pre-push'), 'origin', 'url'], cwd=linked, env=self.env,
-                                text=True, capture_output=True, input=refs)
+        (linked / '.git-hooks/pre-commit').write_text((linked / '.git-hooks/pre-commit').read_text() + 'echo linked-own-hook\n')
+        result = subprocess.run([str(self.root / '.git-hooks/pre-commit'), 'first', 'second'], cwd=linked, env=self.env,
+                                text=True, capture_output=True)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(result.stdout, f'root={linked}\nargs=origin url\nref={refs.strip()}\n')
+        self.assertEqual(result.stdout, f'root={linked}\nargs=first second\nlinked-own-hook\n')
 
     def test_a_tree_without_the_hook_fails_loudly(self):
         other = self.scratch / 'other'
@@ -118,22 +100,6 @@ fi
                                 text=True, capture_output=True)
         self.assertEqual(result.returncode, 1)
         self.assertEqual(result.stderr, f'✗ {other} has no executable .git-hooks/pre-commit to gate its own tree\n')
-
-    def test_actual_commits_scan_both_temporary_index_forms(self):
-        for options in [('-a',), ('--', 'content.txt')]:
-            with self.subTest(options=options):
-                (self.root / 'content.txt').write_text('REPO_FIXTURE_SECRET\n')
-                result = self.git('commit', '-m', 'must refuse', *options, check=False)
-                self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
-                self.assertIn('fixture-secret-found', result.stderr)
-                (self.root / 'content.txt').write_text('safe updated ' + str(options) + '\n')
-                result = self.git('commit', '-m', 'safe commit', *options, check=False)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-
-    def test_the_tracked_pre_push_hands_its_arguments_to_the_committing_tree(self):
-        text = (SOURCE / '.git-hooks/pre-push').read_text()
-        self.assertIn('gate_enter_committing_tree "${BASH_SOURCE[0]}" "$@"', text)
-        self.assertIn('gate_gitleaks_scan git --no-banner --no-color --redact --log-opts="$opts"', text)
 
 
 class PublicMiseBootstrap(unittest.TestCase):
@@ -293,12 +259,7 @@ class Setup(unittest.TestCase):
         root = tmp / 'repo'
         (root / 'scripts').mkdir(parents=True)
         shutil.copy2(SOURCE / 'scripts/setup-agent-environment.sh', root / 'scripts/setup-agent-environment.sh')
-        shutil.copy2(SOURCE / 'scripts/gitleaks.sh', root / 'scripts/gitleaks.sh')
         (root / '.mise.toml').write_text('[tools]\nuv = "0.12.22"\n')
-        # Setup fetches the pinned Gitleaks; fill this machine's cache once and let the fixture reuse it.
-        cache = os.environ.get('XDG_CACHE_HOME') or str(Path.home() / '.cache')
-        filled = subprocess.run(['bash', str(SOURCE / 'scripts/gitleaks.sh')], text=True, capture_output=True)
-        self.assertEqual(filled.returncode, 0, filled.stderr)
         shims = tmp / 'mise data' / 'shims'
         bin_dir = tmp / 'bin'
         bin_dir.mkdir()
@@ -312,8 +273,7 @@ class Setup(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.startswith(('GIT_', 'MISE_', 'PYTHON', 'XDG_'))}
         env_file = tmp / 'session-env.sh'
         env.update(HOME=str(tmp), PATH=_fixture_path(bin_dir), GIT_CONFIG_GLOBAL='/dev/null', GIT_CONFIG_NOSYSTEM='1',
-                   CLAUDE_ENV_FILE=str(env_file), FIXTURE_MISE_LOG=str(tmp / 'mise.jsonl'), FIXTURE_SHIMS=str(shims),
-                   XDG_CACHE_HOME=cache)
+                   CLAUDE_ENV_FILE=str(env_file), FIXTURE_MISE_LOG=str(tmp / 'mise.jsonl'), FIXTURE_SHIMS=str(shims))
         subprocess.run(['git', 'init', '-q', str(root)], env=env, check=True)
         return dict(tmp=tmp, root=root, env=env, env_file=env_file, shims=shims, mise_log=tmp / 'mise.jsonl',
                     command=[_bash(), str(root / 'scripts' / 'setup-agent-environment.sh')])

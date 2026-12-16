@@ -1,7 +1,7 @@
 {
   "name": "jsolly-tooling",
   "private": true,
-  "description": "Dev tooling only (fleet gate: gitleaks, markdownlint, actionlint)",
+  "description": "Dev tooling only (fleet gate: markdownlint, actionlint)",
   "engines": {
     "node": "26.x",
     "npm": ">=11.10.0"

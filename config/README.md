@@ -9,8 +9,7 @@ preserving command scope from any working directory.
 Native exceptions remain at their required discovery paths: package manifests
 and lockfiles, `.npmrc`, `.mise.toml`, `mise.lock`, Git files, `.github/`, native agent
 registrations. Executable helpers and behavioral
-instructions remain with their owners. Gitleaks continues to use its pinned
-built-in rules; there is no repository-specific scanner configuration.
+instructions remain with their owners.
 
 Move optional root-level settings to the relevant `config/<domain>/` directory
 or their natural owner. Preserve valid existing nested, component-owned and
@@ -25,8 +24,8 @@ Validate with `npm ci`, `npm run check:md` and the full `npm run gate`. This
 repository requires no external configuration checkout, home links, generation
 step or automatic synchronization.
 
-`python/pytest.ini` owns Python test discovery: the `test-*.py` repository setup, committing-tree and
-security-scan tests and the README link-checker and README contract tests. `npm run test:python` selects it explicitly.
+`python/pytest.ini` owns Python test discovery: the `test-*.py` repository setup and committing-tree
+tests and the README link-checker and README contract tests. `npm run test:python` selects it explicitly.
 
 `typescript/tooling.json` owns strict checking for the Vitest TypeScript tests.
 `npm run check:ts` selects it explicitly; no root TypeScript adapter is needed.
