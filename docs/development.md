@@ -94,7 +94,7 @@ the default branch, weaken rulesets, bypass checks or use an admin merge.
 The agent that opens a pull request owns it. It opens ready work as non-draft
 and, right after the last of opening it, marking it ready, or pushing the final reviewed head, arms native squash auto-merge on the reviewed head
 with its own session: `gh pr merge <n> --auto --squash --match-head-commit <sha>`
-(dotagents `rules/pr-auto-merge.md`). GitHub merges once the required `ci`
+(the `/ship` skill). GitHub merges once the required `ci`
 check passes on that head. The merge is attributed to the agent's
 account, so the normal `push` workflows run. Hold a pull request by converting
 it to a draft or running `gh pr merge --disable-auto`. Dependabot PRs
