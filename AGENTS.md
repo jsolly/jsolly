@@ -23,11 +23,25 @@ Run `scripts/setup-agent-environment.sh` first. It installs the
 mise's shims on PATH; run that line in each new shell, or activate mise in your shell profile.
 
 ```bash
-npm ci                              # gate tooling (markdownlint; pinned Actions binaries)
 npm run gate                        # full gate: commit checks, then the slow suites
 npm run check:md                    # markdown lint
-npm run check:actions               # actionlint + shellcheck
+npm run check:actions               # actionlint + shellcheck (downloads both on its first run)
+npm run check:ts                    # types of the Vitest tests
+npm test                            # Vitest; one file: npm test -- tests/math-compat.test.ts
+npm run test:python                 # mypy, then pytest; one test: npm run test:python -- -k role
 ```
+
+## Editing README.md
+
+- Write links as `<a href>` (an `https://`, `mailto:` or `#` target) and images as `<img src>` with
+  an `https://` URL. Markdown links, autolinks and bare URLs fail the gate, because the link
+  checker cannot verify them.
+- `scripts/test-readme-contract.py` holds what the page must keep: the exact role line (`ROLE`), the
+  site, resume, blog and contact links, descriptive image alt text, balanced tags and no `target`
+  attributes. When the role changes, update `ROLE` and `README.md` together.
+- A README-only commit runs only the Markdown lint. Run `npm run test:python` after the edit.
+- The gate checks a link's form, not whether it answers, and the live check runs only after merge.
+  When you add or change a link, run `bash scripts/repo-python.sh scripts/check-readme-links.py README.md`.
 
 ## Git hooks
 
@@ -81,8 +95,7 @@ and hooks without AWS login. Separately authorized native AWS reads follow
 
 Dependabot pull requests run the same single required `ci` job as every other
 pull request on `opened`, `synchronize`, and `reopened`: the full repository gate.
-There is no `labeled` deferral or `ow-ci` label gate. Skipped or absent checks
-never authorize a dependency merge.
+Skipped or absent checks never authorize a dependency merge.
 
 Dependabot opens at most one grouped pull request per ecosystem (npm,
 github-actions) each month, plus a separate security group so security updates
